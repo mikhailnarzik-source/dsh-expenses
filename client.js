@@ -25,10 +25,10 @@ window.__ModuleLoader__.load({
     const UPDATE_STATUS_ROUTE = '/api/expenses.update'
     const UPDATE_CHECK_ROUTE = '/api/expenses.update.check'
     const UPDATE_APPLY_ROUTE = '/api/expenses.update.apply'
-    /** A dismissed offer is remembered per available version. */
-    const UPDATE_DISMISS_KEY = 'dsh-expenses:update-dismissed'
+    /** Единый канал уведомлений: чужая плашка вместо собственного тоста. */
+    const NOTIFY_PUSH_ROUTE = '/api/dsh-notify/push'
     /** Build identity reported to the platform on balance requests. */
-    const CLIENT_VERSION = '0.4.17'
+    const CLIENT_VERSION = '0.4.18'
     const CURRENCY_KEY = 'dsh-expenses:currency'
     const CURRENCIES = ['₽', '$', '¥']
     /** Currency symbol ↔ ISO code, the vocabulary the rate line and the price conversion use. */
@@ -190,7 +190,6 @@ window.__ModuleLoader__.load({
       updateFailed: 'Не удалось проверить обновления',
       installUpdate: 'Установить',
       installingUpdate: 'Устанавливаю…',
-      later: 'Позже',
       reloadPage: 'Перезагрузить',
       updateInstalled: 'обновление установлено',
       restartHint: 'Перезапустите DSH или обновите страницу, чтобы загрузить новую версию.',
@@ -198,7 +197,9 @@ window.__ModuleLoader__.load({
       updateNotes: 'Что нового',
       newCommits: 'новых коммитов',
       behindPrefix: 'позади на',
-      updateClose: 'Скрыть предложение',
+      serviceTitle: 'Обслуживание',
+      serviceHint: 'Проверка обновлений на GitHub и установка через профиль. О новой версии плагин сообщает общей плашкой dsh-notify — своей плашки у «Расходов» больше нет.',
+      serviceUpdate: 'Обновления плагина',
       filtersTitle: 'Фильтры',
       filtersActive: 'активны',
       filtersNone: 'не активны',
@@ -381,23 +382,19 @@ window.__ModuleLoader__.load({
 .dsh-exp-chip.is-ok{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,transparent);color:var(--dsw-alias-state-success-primary)}
 .dsh-exp-chip.is-warn{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 14%,transparent);color:var(--dsw-alias-state-warn-primary)}
 .dsh-exp-chip.is-bad{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 12%,transparent);color:var(--dsw-alias-state-error-primary)}
-/* Баннер и плашка обновления. */
-.dsh-exp-update-banner{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;box-sizing:border-box;padding:12px 16px;margin-bottom:16px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary) 38%,var(--dsw-alias-border-l2));border-radius:14px;background:color-mix(in srgb,var(--dsw-alias-brand-primary) 7%,var(--dsw-alias-bg-layer-1));min-width:0}
-.dsh-exp-update-banner-main{flex:1 1 200px;min-width:0}
-.dsh-exp-update-banner-title{font-size:13px;font-weight:600;line-height:20px;overflow-wrap:anywhere}
-.dsh-exp-update-banner-text{margin-top:2px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;overflow-wrap:anywhere}
-.dsh-exp-update-notes{margin:6px 0 0;padding-left:18px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
-.dsh-exp-update-banner-actions{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}
-.dsh-exp-update-banner-error{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 45%,var(--dsw-alias-border-l2));background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 7%,var(--dsw-alias-bg-layer-1))}
-.dsh-exp-update-toast{position:fixed;bottom:22px;right:22px;z-index:2147483000;box-sizing:border-box;width:min(380px,calc(100vw - 44px));padding:14px 16px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary) 40%,var(--dsw-alias-border-l2));border-radius:14px;background:var(--dsw-alias-bg-layer-1);box-shadow:0 14px 38px rgba(15,23,42,.18);color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;pointer-events:auto}
-.dsh-exp-update-toast-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
-.dsh-exp-update-toast-title{font-size:13px;font-weight:600;line-height:20px}
-.dsh-exp-update-toast-versions{margin:4px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
-.dsh-exp-update-toast-text{margin:6px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;overflow-wrap:anywhere}
-.dsh-exp-update-toast-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.dsh-exp-update-close{flex:none;display:flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:16px;line-height:1;cursor:pointer}
-.dsh-exp-update-close:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.dsh-exp-update-current{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+/* Карточка «Обслуживание»: строка обновлений внутри панели, без плашек поверх экрана. */
+.dsh-exp-service{display:flex;flex-direction:column;gap:12px;box-sizing:border-box;min-width:0;padding:16px;border:1px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-layer-1)}
+.dsh-exp-service-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-width:0}
+.dsh-exp-service-title{display:flex;align-items:center;gap:8px;margin:0;font-size:14px;font-weight:600;line-height:20px;min-width:0;overflow-wrap:anywhere}
+.dsh-exp-service-title::before{content:'';flex:0 0 auto;width:3px;height:14px;border-radius:2px;background:var(--dsw-alias-brand-primary)}
+.dsh-exp-service-row{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px 16px;min-width:0}
+.dsh-exp-service-row-text{flex:1 1 240px;min-width:0}
+.dsh-exp-service-row-title{font-size:13px;line-height:20px}
+.dsh-exp-service-row-desc{margin-top:2px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;text-align:justify;hyphens:auto;overflow-wrap:anywhere}
+.dsh-exp-service-notes{margin:6px 0 0;padding-left:18px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+.dsh-exp-service-hint{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;text-align:justify;hyphens:auto}
+.dsh-exp-service-actions{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}
+@media (max-width:640px){.dsh-exp-service{padding:14px}.dsh-exp-service-actions{width:100%;margin-left:0}.dsh-exp-service-actions .dsh-exp-button{flex:1 1 auto}}
 /* Аккордеоны второстепенного: фильтры, справка, опасная зона. */
 .dsh-exp-acc{display:flex;flex-direction:column;min-width:0;border:1px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-layer-1)}
 .dsh-exp-acc.is-danger{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 38%,var(--dsw-alias-border-l2));background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 4%,var(--dsw-alias-bg-layer-1))}
@@ -535,6 +532,52 @@ window.__ModuleLoader__.load({
       return data
     }
 
+    /** Версии, о которых эта страница уже сообщила в dsh-notify. */
+    const offeredPushes = new Set()
+
+    /**
+     * Сообщить о доступном обновлении через единый канал dsh-notify.
+     * Если канал недоступен (плагин не установлен или ответил ошибкой) —
+     * молча ничего: своей плашки у «Расходов» больше нет.
+     * @returns whether the notice reached dsh-notify
+     */
+    async function pushUpdateNotice(data) {
+      if (data === null || typeof data !== 'object' || data.available !== true) return false
+      const latest = typeof data.latestVersion === 'string' ? data.latestVersion.trim() : ''
+      if (latest === '') return false
+      const key = `expenses-update:${latest}`
+      if (offeredPushes.has(key)) return true
+      offeredPushes.add(key)
+      const installed = typeof data.installedVersion === 'string' ? data.installedVersion.trim() : ''
+      const message = installed === ''
+        ? `Доступна версия ${latest}. Установка — в панели «Расходы» → «Обслуживание».`
+        : `Установлена ${installed}, доступна ${latest}. Установка — в панели «Расходы» → «Обслуживание».`
+      try {
+        const response = await fetch(NOTIFY_PUSH_ROUTE, {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            source: 'dsh-expenses',
+            tone: 'info',
+            title: 'Доступно обновление «Расходы»',
+            message,
+            dedupeKey: key,
+            actions: [{ type: 'reload', label: 'Перезагрузить' }],
+          }),
+        })
+        if (response.ok === true) return true
+        // Канал ответил ошибкой: не запоминаем попытку, следующий опрос повторит.
+        offeredPushes.delete(key)
+        return false
+      } catch {
+        // dsh-notify недоступен — тихо, без своей плашки; повторим на следующем опросе
+        offeredPushes.delete(key)
+        return false
+      }
+    }
+
     /** Poll the host's update snapshot while this component is mounted. */
     function useUpdateState(pollMs, initial) {
       const [state, setState] = React.useState(initial ?? { status: 'loading', data: null, error: null })
@@ -542,6 +585,8 @@ window.__ModuleLoader__.load({
         try {
           const data = await readUpdateStatus()
           setState({ status: 'ready', data, error: null })
+          // Доступное обновление уходит в общий канал уведомлений, а не в свою плашку.
+          void pushUpdateNotice(data)
           return data
         } catch (error) {
           setState(current => ({ status: current.data === null ? 'error' : 'ready', data: current.data, error: messageOf(error) }))
@@ -1656,114 +1701,76 @@ window.__ModuleLoader__.load({
         }))
     }
 
-    /** In-panel update row: available version, progress and a restart hint. */
-    function UpdateBanner(props) {
+    /**
+     * Карточка «Обслуживание» — единственное место проверки и установки
+     * обновлений. Своей плашки у панели нет: о новой версии сообщает
+     * общий канал dsh-notify, а здесь остаётся строка управления.
+     */
+    function MaintenanceCard(props) {
       const t = props.t
-      const data = props.data
+      const state = props.update ?? { status: 'loading', data: null, error: null }
+      const data = state.data
       const result = props.result
-      const available = data !== null && data !== undefined && data.available === true
-      const failed = result !== null && result !== undefined && result.ok !== true
-      const installed = result !== null && result !== undefined && result.ok === true && result.restartRequired === true
-      const current = result !== null && result !== undefined && result.ok === true && result.restartRequired !== true
+      const busy = props.busy === true
       const note = typeof props.note === 'string' ? props.note : ''
-      if (!available && !failed && !installed && !current && note === '') return null
-      let title = ''
+      const installedVersion = data !== null && data !== undefined && typeof data.installedVersion === 'string' ? data.installedVersion : ''
+      const latestVersion = data !== null && data !== undefined && typeof data.latestVersion === 'string' ? data.latestVersion : ''
+      const available = data !== null && data !== undefined && data.available === true
+      const installed = result !== null && result !== undefined && result.ok === true && result.restartRequired === true
+      const upToDate = result !== null && result !== undefined && result.ok === true && result.restartRequired !== true
+      const failed = result !== null && result !== undefined && result.ok !== true
       let text = ''
-      if (failed) {
-        title = t('updateFailed')
-        text = messageOf(result.error)
-      } else if (installed) {
-        title = `${t('title')}: ${t('updateInstalled')}`
+      if (installed) {
         text = t('restartHint')
-      } else if (current) {
-        title = `${t('title')}: ${t('updateCurrent')}`
-        text = ''
+      } else if (failed) {
+        text = `${t('updateFailed')}: ${messageOf(result.error)}`
       } else if (available) {
-        title = `${t('title')}: ${t('updateAvailable')}`
-        text = `плагин «${t('title')}»: ${data.installedVersion} → ${data.latestVersion}`
+        text = `плагин «${t('title')}»: ${installedVersion} → ${latestVersion}`
         if (Number(data.behind) > 0) text += ` · ${t('behindPrefix')} ${formatTokens(data.behind)}`
         if (data.dirty === true) text += ` · ${t('updateDirty')}`
-      } else {
+      } else if (upToDate) {
+        text = t('updateCurrent')
+      } else if (state.status === 'loading') {
+        text = t('checkingUpdates')
+      } else if (state.error !== null && state.error !== undefined) {
+        text = `${t('updateFailed')}: ${messageOf(state.error)}`
+      } else if (note !== '') {
         text = note
+      } else {
+        text = t('updateCurrent')
       }
       const notes = available && Array.isArray(data.notes) ? data.notes.slice(0, 3) : []
-      return h('section', { className: `dsh-exp-update-banner${failed ? ' dsh-exp-update-banner-error' : ''}` },
-        h('div', { className: 'dsh-exp-update-banner-main' },
-          h('div', { className: 'dsh-exp-update-banner-title' }, title),
-          h('div', { className: 'dsh-exp-update-banner-text' }, text),
-          notes.length === 0
+      return h('section', { className: 'dsh-exp-service', 'aria-label': t('serviceTitle') },
+        h('div', { className: 'dsh-exp-service-head' },
+          h('h2', { className: 'dsh-exp-service-title' }, t('serviceTitle')),
+          installedVersion === ''
             ? null
-            : h('ul', { className: 'dsh-exp-update-notes' }, notes.map((line, index) => h('li', { key: index }, line)))),
-        h('div', { className: 'dsh-exp-update-banner-actions' },
-          installed
-            ? h('button', { type: 'button', className: 'dsh-exp-button dsh-exp-button-primary', onClick: props.onReload }, t('reloadPage'))
-            : null,
-          available && !installed && !current
-            ? h('button', {
-                type: 'button',
-                className: 'dsh-exp-button dsh-exp-button-primary',
-                disabled: props.busy === true,
-                onClick: props.onInstall,
-              }, props.busy === true ? t('installingUpdate') : t('installUpdate'))
-            : null))
-    }
-
-    /** The startup offer: a fixed card in the app overlay, before the panel is opened. */
-    function UpdateOverlay(props) {
-      const t = translate
-      const [state] = useUpdateState(120000, props?.initialState)
-      const [busy, setBusy] = React.useState(false)
-      const [result, setResult] = React.useState(null)
-      const [dismissed, setDismissed] = React.useState(() => readStored(UPDATE_DISMISS_KEY))
-      const data = state.data
-      const latest = data !== null && data !== undefined && typeof data.latestVersion === 'string' ? data.latestVersion : ''
-      const available = data !== null && data !== undefined && data.available === true
-      const installed = result !== null && result !== undefined && result.ok === true && result.restartRequired === true
-      const current = result !== null && result !== undefined && result.ok === true && result.restartRequired !== true
-      if (current) return null
-      if (installed !== true && !available) return null
-      if (installed !== true && latest !== '' && dismissed === latest) return null
-      const dismiss = () => {
-        if (latest !== '') {
-          store(UPDATE_DISMISS_KEY, latest)
-          setDismissed(latest)
-        }
-      }
-      const install = async () => {
-        setBusy(true)
-        try {
-          setResult(await postUpdate(UPDATE_APPLY_ROUTE, { confirm: true }))
-        } catch (error) {
-          setResult({ ok: false, error: messageOf(error) })
-        } finally {
-          setBusy(false)
-        }
-      }
-      return h('div', { className: 'dsh-exp-update-toast', role: 'status', 'aria-live': 'polite' },
-        h('div', { className: 'dsh-exp-update-toast-head' },
-          h('div', null,
-            h('div', { className: 'dsh-exp-update-toast-title' }, `${t('title')}: ${installed ? t('updateInstalled') : t('updateAvailable')}`),
-            h('div', { className: 'dsh-exp-update-toast-versions' }, `плагин «${t('title')}»: ${data.installedVersion} → ${data.latestVersion}`)),
-          h('button', {
-            type: 'button',
-            className: 'dsh-exp-update-close',
-            title: t('updateClose'),
-            'aria-label': t('updateClose'),
-            onClick: dismiss,
-          }, '×')),
-        installed
-          ? h('p', { className: 'dsh-exp-update-toast-text' }, t('restartHint'))
-          : null,
-        h('div', { className: 'dsh-exp-update-toast-actions' },
-          installed
-            ? h('button', { type: 'button', className: 'dsh-exp-button dsh-exp-button-primary', onClick: () => window.location.reload() }, t('reloadPage'))
-            : h('button', { type: 'button', className: 'dsh-exp-button dsh-exp-button-primary', disabled: busy, onClick: install }, busy ? t('installingUpdate') : t('installUpdate')),
-          installed
-            ? null
-            : h('button', { type: 'button', className: 'dsh-exp-button dsh-exp-button-secondary', onClick: dismiss }, t('later'))),
-        result !== null && result !== undefined && result.ok !== true
-          ? h('p', { className: 'dsh-exp-update-toast-text' }, messageOf(result.error))
-          : null)
+            : h('span', { className: `dsh-exp-chip${available ? ' is-warn' : ''}` }, `${t('version')} ${installedVersion}`)),
+        h('div', { className: 'dsh-exp-service-row' },
+          h('div', { className: 'dsh-exp-service-row-text' },
+            h('div', { className: 'dsh-exp-service-row-title' }, t('serviceUpdate')),
+            h('div', { className: 'dsh-exp-service-row-desc' }, text),
+            notes.length === 0
+              ? null
+              : h('ul', { className: 'dsh-exp-service-notes' }, notes.map((line, index) => h('li', { key: index }, line)))),
+          h('div', { className: 'dsh-exp-service-actions' },
+            h('button', {
+              type: 'button',
+              className: 'dsh-exp-button dsh-exp-button-secondary',
+              disabled: busy,
+              onClick: props.onCheck,
+            }, busy ? t('checkingUpdates') : t('checkUpdates')),
+            installed
+              ? h('button', { type: 'button', className: 'dsh-exp-button dsh-exp-button-primary', onClick: props.onReload }, t('reloadPage'))
+              : available
+                ? h('button', {
+                    type: 'button',
+                    className: 'dsh-exp-button dsh-exp-button-primary',
+                    disabled: busy,
+                    onClick: props.onInstall,
+                  }, busy ? t('installingUpdate') : t('installUpdate'))
+                : null)),
+        h('p', { className: 'dsh-exp-service-hint' }, t('serviceHint')))
     }
 
     function ExpensesPage() {
@@ -2076,12 +2083,6 @@ window.__ModuleLoader__.load({
                 h('button', {
                   type: 'button',
                   className: 'dsh-exp-button dsh-exp-button-secondary',
-                  disabled: updateBusy,
-                  onClick: checkUpdates,
-                }, updateBusy ? t('checkingUpdates') : t('checkUpdates')),
-                h('button', {
-                  type: 'button',
-                  className: 'dsh-exp-button dsh-exp-button-secondary',
                   disabled: busy,
                   onClick: () => {
                     void load(true)
@@ -2089,15 +2090,6 @@ window.__ModuleLoader__.load({
                     void loadRates(true)
                   },
                 }, busy ? t('refreshing') : t('refresh')))),
-            h(UpdateBanner, {
-              data: update.data,
-              result: updateResult,
-              busy: updateBusy,
-              note: updateNote,
-              t,
-              onInstall: installUpdate,
-              onReload: () => window.location.reload(),
-            }),
             h(BalanceSection, {
               balance,
               topUps,
@@ -2132,6 +2124,16 @@ window.__ModuleLoader__.load({
                 },
                 t,
               })),
+            h(MaintenanceCard, {
+              update,
+              result: updateResult,
+              busy: updateBusy,
+              note: updateNote,
+              t,
+              onCheck: checkUpdates,
+              onInstall: installUpdate,
+              onReload: () => window.location.reload(),
+            }),
             h('div', { className: 'dsh-exp-table-wrap' },
               rows.length > 0
                 ? h('div', { className: 'dsh-exp-toolbar' },
@@ -2356,6 +2358,8 @@ window.__ModuleLoader__.load({
         fetchTopUps,
         submitDetectedTopUps,
         migrateLegacyTopUps,
+        pushUpdateNotice,
+        NOTIFY_PUSH_ROUTE,
         components: {
           Metric,
           TotalCard,
@@ -2371,8 +2375,7 @@ window.__ModuleLoader__.load({
           SaveRow,
           TopUpAction,
           ExpensesPage,
-          UpdateOverlay,
-          UpdateBanner,
+          MaintenanceCard,
         },
       },
       apply(ctx) {
@@ -2384,19 +2387,25 @@ window.__ModuleLoader__.load({
           void migrateLegacyTopUps()
           return () => {}
         }, 'expenses: topups migration')
+        // Проверка обновления не ждёт открытия панели: найденная версия уходит
+        // в общий канал dsh-notify; недоступный канал — молча.
+        ctx.effect(() => {
+          let stopped = false
+          const timer = setTimeout(() => {
+            if (stopped) return
+            void readUpdateStatus()
+              .then(data => (stopped ? false : pushUpdateNotice(data)))
+              .catch(() => false)
+          }, 4000)
+          return () => {
+            stopped = true
+            clearTimeout(timer)
+          }
+        }, 'expenses: update notice')
         ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main',
           key: PANEL_ID,
         }, ExpensesPage))
-        try {
-          ctx.slots.inject('shell.overlay', () => ctx.slots.register({
-            name: 'shell.overlay',
-            id: 'expenses.update',
-            order: 45,
-          }, UpdateOverlay))
-        } catch {
-          // An older host without the shell overlay keeps the in-panel update row.
-        }
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
           id: PANEL_ID,

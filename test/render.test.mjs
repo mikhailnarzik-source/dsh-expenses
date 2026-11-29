@@ -72,7 +72,7 @@ function withClass(tree, name) {
 }
 
 /** Load `client.js` the way the browser module loader does. */
-async function loadClient() {
+async function loadClient(harness = {}) {
   const source = await readFile(join(ROOT, 'client.js'), 'utf8')
   const captured = {}
   const storage = new Map()
@@ -88,11 +88,12 @@ async function loadClient() {
         setItem: (key, value) => storage.set(key, String(value)),
         removeItem: key => storage.delete(key),
       },
+      location: { reload: () => {} },
     },
     console: { error: () => {}, warn: () => {}, log: () => {} },
-    fetch: async () => {
+    fetch: harness.fetch ?? (async () => {
       throw new Error('fetch не должен вызываться при рендере')
-    },
+    }),
     setInterval: () => 0,
     clearInterval: () => {},
     setTimeout: () => 0,
@@ -170,9 +171,11 @@ function sessionRow(overrides = {}) {
 
 test('client.js: панель регистрируется в тех же слотах', async () => {
   const { registered, injected } = await loadClient()
-  assert.deepEqual(injected, ['main', 'shell.overlay', 'sidebar.panellist'])
+  // Своего слоя поверх экрана у «Расходов» больше нет: уведомления об
+  // обновлении рисует общий канал dsh-notify.
+  assert.deepEqual(injected, ['main', 'sidebar.panellist'])
   const names = registered.map(entry => entry.options.name)
-  assert.deepEqual(names, ['main', 'shell.overlay', 'sidebar.panellist'])
+  assert.deepEqual(names, ['main', 'sidebar.panellist'])
   const main = registered.find(entry => entry.options.name === 'main')
   assert.equal(main.options.key, 'expenses')
   assert.equal(typeof main.component, 'function')
@@ -680,75 +683,119 @@ test('client.js: строки фильтров и пейджера есть в �
   assert.equal(ru[0].dictionary.period, 'Период')
 })
 
-test('client.js: плашка обновления называет плагин и не теряет кнопки', async () => {
-  const { test: api, storage } = await loadClient()
-  const overlay = api.components.UpdateOverlay({
-    initialState: {
+test('client.js: обновление — строка карточки «Обслуживание», своей плашки нет', async () => {
+  const { test: api, t } = await loadClient()
+  let checks = 0
+  let installs = 0
+  const tree = render(api.components.MaintenanceCard({
+    t,
+    update: {
       status: 'ready',
       error: null,
-      data: { available: true, installedVersion: '0.4.14', latestVersion: '0.4.15' },
+      data: { available: true, installedVersion: '0.4.17', latestVersion: '0.4.18', behind: 3, notes: ['новый отчёт'] },
     },
-  })
-  assert.notEqual(overlay, null, 'плашка обновления отрисована')
-  const tree = render(overlay)
-  assert.equal(tree.props.className, 'dsh-exp-update-toast')
-  assert.equal(tree.props.role, 'status')
-
-  // Заголовок: «Расходы: доступно обновление» — сразу видно, чей это плагин.
-  const title = withClass(tree, 'dsh-exp-update-toast-title')[0]
-  assert.ok(title, 'заголовок плашки')
-  assert.equal(texts(title).join(''), 'Расходы: доступно обновление')
-  assert.match(texts(title).join(''), /Расходы/, 'название плагина в заголовке')
-
-  // Строка версий: название плагина и обе версии «установлена → новая».
-  const versions = withClass(tree, 'dsh-exp-update-toast-versions')[0]
-  assert.ok(versions, 'строка версий')
-  assert.match(texts(versions).join(''), /плагин «Расходы»: 0\.4\.14 → 0\.4\.15/)
-
-  // Кнопки «Установить»/«Позже»/× и dismiss сохранены.
-  const buttons = elements(tree).filter(node => node.type === 'button')
-  const install = buttons.find(node => texts(node).join('') === 'Установить')
-  const later = buttons.find(node => texts(node).join('') === 'Позже')
-  const close = buttons.find(node => node.props['aria-label'] === 'Скрыть предложение')
-  assert.ok(install, 'кнопка «Установить» на месте')
-  assert.ok(later, 'кнопка «Позже» на месте')
-  assert.ok(close, 'кнопка × на месте')
-  for (const button of [install, later, close]) {
-    assert.equal(typeof button.props.onClick, 'function', 'кнопка обрабатывает клик')
-  }
-
-  // «Позже» и × запоминают отклонённую версию — предложение больше не всплывает.
-  const dismissKey = 'dsh-expenses:update-dismissed'
-  for (const button of [later, close]) {
-    storage.delete(dismissKey)
-    button.props.onClick({})
-    assert.equal(storage.get(dismissKey), '0.4.15', 'отклонение запоминается по версии')
-  }
-})
-
-test('client.js: баннер обновления в панели тоже называет плагин', async () => {
-  const { test: api, t } = await loadClient()
-  let installs = 0
-  const tree = render(api.components.UpdateBanner({
-    t,
-    data: { available: true, installedVersion: '0.4.14', latestVersion: '0.4.15', behind: 3, notes: ['новый отчёт'] },
     result: null,
     note: '',
     busy: false,
+    onCheck: () => { checks += 1 },
     onInstall: () => { installs += 1 },
     onReload: () => {},
   }))
-  const title = withClass(tree, 'dsh-exp-update-banner-title')[0]
-  assert.ok(title, 'заголовок баннера')
-  assert.equal(texts(title).join(''), 'Расходы: доступно обновление')
-  const text = withClass(tree, 'dsh-exp-update-banner-text')[0]
-  assert.match(texts(text).join(''), /плагин «Расходы»: 0\.4\.14 → 0\.4\.15/)
-  assert.match(texts(text).join(''), /позади на 3/)
+  assert.equal(tree.props.className, 'dsh-exp-service', 'карточка «Обслуживание»')
+  assert.equal(tree.props['aria-label'], 'Обслуживание')
+  assert.equal(texts(withClass(tree, 'dsh-exp-service-title')[0]).join(''), 'Обслуживание')
+  assert.equal(texts(withClass(tree, 'dsh-exp-service-row-title')[0]).join(''), 'Обновления плагина')
+  const desc = texts(withClass(tree, 'dsh-exp-service-row-desc')[0]).join('')
+  assert.match(desc, /плагин «Расходы»: 0\.4\.17 → 0\.4\.18/)
+  assert.match(desc, /позади на 3/)
+  assert.match(texts(tree).join(' '), /dsh-notify/, 'подсказка про единый канал')
 
-  const install = elements(tree).find(node => node.type === 'button' && texts(node).join('') === 'Установить')
-  assert.ok(install, 'кнопка «Установить» в баннере')
+  const buttons = elements(tree).filter(node => node.type === 'button')
+  const check = buttons.find(node => texts(node).join('') === 'Проверить обновления')
+  const install = buttons.find(node => texts(node).join('') === 'Установить')
+  assert.ok(check, 'кнопка «Проверить обновления» в строке')
+  assert.ok(install, 'кнопка «Установить» в строке')
+  check.props.onClick()
   install.props.onClick()
-  assert.equal(installs, 1, 'установка запускается')
+  assert.equal(checks, 1, 'проверка запускается из карточки')
+  assert.equal(installs, 1, 'установка запускается из карточки')
+
+  // После установки строка просит перезагрузить страницу.
+  const installedTree = render(api.components.MaintenanceCard({
+    t,
+    update: { status: 'ready', error: null, data: { available: false, installedVersion: '0.4.17', latestVersion: '0.4.18' } },
+    result: { ok: true, restartRequired: true },
+    note: '',
+    busy: false,
+    onCheck: () => {},
+    onInstall: () => {},
+    onReload: () => {},
+  }))
+  const reload = elements(installedTree).find(node => node.type === 'button' && texts(node).join('') === 'Перезагрузить')
+  assert.ok(reload, 'кнопка «Перезагрузить» после установки')
+})
+
+test('client.js: в исходнике нет собственных position:fixed и тоста обновления', async () => {
+  const source = await readFile(join(ROOT, 'client.js'), 'utf8')
+  assert.ok(!source.includes('position:fixed'), 'ни одного position:fixed')
+  assert.ok(!source.includes('dsh-exp-update-toast'), 'нет собственного тоста обновления')
+  assert.ok(!source.includes('UpdateOverlay'), 'нет оверлея обновления')
+  assert.ok(!source.includes('shell.overlay'), 'слот оверлея не регистрируется')
+})
+
+test('client.js: push в dsh-notify — поля, dedupeKey и тишина при недоступном канале', async () => {
+  const calls = []
+  const { test: api } = await loadClient({
+    fetch: async (url, init) => {
+      calls.push({ url, init })
+      return { ok: true, status: 200, json: async () => ({ ok: true, accepted: true, deduped: false, throttled: false }) }
+    },
+  })
+  assert.equal(api.NOTIFY_PUSH_ROUTE, '/api/dsh-notify/push')
+
+  const sent = await api.pushUpdateNotice({ available: true, installedVersion: '0.4.17', latestVersion: '0.4.18' })
+  assert.equal(sent, true, 'уведомление отправлено')
+  assert.equal(calls.length, 1, 'один POST')
+  assert.equal(calls[0].url, '/api/dsh-notify/push')
+  assert.equal(calls[0].init.method, 'POST')
+  const body = JSON.parse(calls[0].init.body)
+  assert.equal(body.source, 'dsh-expenses')
+  assert.equal(body.tone, 'info')
+  assert.equal(body.dedupeKey, 'expenses-update:0.4.18')
+  assert.deepEqual(body.actions, [{ type: 'reload', label: 'Перезагрузить' }])
+  assert.match(body.title, /обновление/i)
+  assert.match(body.message, /0\.4\.17 → 0\.4\.18|0\.4\.18/)
+
+  // Повтор того же релиза в этой странице второй запрос не шлёт.
+  await api.pushUpdateNotice({ available: true, installedVersion: '0.4.17', latestVersion: '0.4.18' })
+  assert.equal(calls.length, 1, 'дедупликация по версии на странице')
+
+  // Нет доступного обновления — запроса нет.
+  assert.equal(await api.pushUpdateNotice({ available: false }), false)
+  assert.equal(calls.length, 1)
+
+  // Канал недоступен: ответ не ok — тихо, без исключения, попытка не запоминается.
+  const offlineCalls = []
+  const offline = await loadClient({
+    fetch: async () => {
+      offlineCalls.push(1)
+      return { ok: false, status: 404, json: async () => ({}) }
+    },
+  })
+  assert.equal(await offline.test.pushUpdateNotice({ available: true, latestVersion: '0.4.19' }), false)
+  assert.equal(await offline.test.pushUpdateNotice({ available: true, latestVersion: '0.4.19' }), false)
+  assert.equal(offlineCalls.length, 2, 'неудача не запоминается — следующий опрос повторит тихо')
+  // Сеть упала — тоже тихо.
+  const broken = await loadClient({
+    fetch: async () => { throw new Error('ECONNREFUSED') },
+  })
+  assert.equal(await broken.test.pushUpdateNotice({ available: true, latestVersion: '0.4.20' }), false)
+})
+
+test('client.js: при загрузке панель не рисует свою плашку и не зовёт сеть', async () => {
+  // Дефолтный fetch в песочнице падает, если его вызвали: apply прошёл без запросов.
+  const { registered } = await loadClient()
+  assert.equal(registered.some(entry => entry.options.name === 'shell.overlay'), false, 'слоя поверх экрана нет')
 })
 
 test('client.js: без битых символов в исходнике', async () => {
