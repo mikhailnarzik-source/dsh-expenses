@@ -30,6 +30,7 @@ import {
 import {
   createSessionFacts,
   deletionOfTombstone,
+  isMadeLocalTombstone,
   normalizeSessionId,
   parseSessionModes,
   parseTombstones,
@@ -486,8 +487,9 @@ test('факты: tombstones.json — причины, автор, made-local и 
     deletedBy: 'owner',
     deleteReason: 'manual',
   })
-  assert.equal(deletionOfTombstone(parsed.sessions['session-b']).deleteReason, 'made-local')
-  assert.equal(deletionOfTombstone(parsed.sessions['session-b']).deletedBy, 'sync')
+  assert.equal(deletionOfTombstone(parsed.sessions['session-b']), null, 'made-local — не удаление, а локальный режим')
+  assert.equal(isMadeLocalTombstone(parsed.sessions['session-b']), true)
+  assert.equal(isMadeLocalTombstone(parsed.sessions['session-a']), false, 'manual не считается made-local')
   assert.equal(deletionOfTombstone(parsed.sessions['session-c']), null, 'restored — удаление отменено')
   assert.equal(deletionOfTombstone(null), null)
   assert.deepEqual(deletionOfRecord({ deleted: true, deletedAt: 'x', deletedBy: 'sync', deleteReason: 'children' }, null), {
@@ -645,17 +647,19 @@ test('host: tombstones.json помечает запись, итоги включ
     assert.equal(dead.costUsd, 4, 'стоимость удалённой учтена')
 
     const local = sessions.get('session-local')
-    assert.equal(local.deleted, true)
-    assert.equal(local.deletedBy, 'sync')
-    assert.equal(local.deleteReason, 'made-local')
-    assert.equal(local.local, true, 'made-local — ещё и локальный режим')
+    assert.equal(local.deleted, undefined, 'made-local — не удаление: строки deleted* нет')
+    assert.equal(local.deletedAt, undefined)
+    assert.equal(local.deleteReason, undefined)
+    assert.equal(local.local, true, 'made-local — локальный режим')
+    assert.equal(local.mode, 'local')
 
     assert.equal(sessions.get('session-kept').deleted, undefined, 'restored не считается удалением')
 
     // Итоги включают удалённые, а строка «в том числе удалённые» считает их вклад.
     assert.equal(overview.totals.all.costUsd, 7)
-    assert.deepEqual(overview.totals.deleted, { count: 2, costUsd: 5 })
-    assert.equal(overview.diagnostics.deleted, 2)
+    assert.deepEqual(overview.totals.deleted, { count: 1, costUsd: 4 })
+    assert.equal(overview.diagnostics.deleted, 1)
+    assert.equal(overview.diagnostics.local, 1, 'made-local попал в счётчик локальных')
 
     // Слияние архива: записи не удалены, поля deleted* сохранены.
     const saved = JSON.parse(await readFile(archivePath, 'utf8'))
@@ -663,11 +667,105 @@ test('host: tombstones.json помечает запись, итоги включ
     assert.equal(saved.sessions['session-dead'].deletedAt, at)
     assert.equal(saved.sessions['session-dead'].deletedBy, 'owner')
     assert.equal(saved.sessions['session-dead'].deleteReason, 'manual')
-    assert.equal(saved.sessions['session-local'].deleted, true)
+    assert.equal(saved.sessions['session-local'].deleted, undefined, 'made-local не закрепляет удаление в архиве')
+    assert.equal(saved.sessions['session-local'].deletedAt, undefined)
     assert.equal(saved.sessions['session-local'].local, true)
     assert.equal(saved.sessions['session-kept'].deleted, undefined)
     assert.equal(saved.sessions['session-dead'].archived, undefined, 'флаг «удалена» не закрепляется вместо метки')
     assert.equal(Object.keys(saved.sessions).length, 3, 'слияние не удаляет записи')
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+/* ------------------------------------------------------------------ */
+/* made-local: локальный режим без удаления, но ручное удаление не теряется. */
+/* ------------------------------------------------------------------ */
+
+test('агрегация: удалённая вручную запись на made-local сессии несёт deleted и local', () => {
+  const deletedAt = '2026-11-29T16:17:49.495Z'
+  const records = [
+    titled('made-local', 'Локальная', { costUsd: 2, archived: true }),
+    titled('made-local-dead', 'Локальная удалённая', {
+      costUsd: 3,
+      archived: true,
+      deleted: true,
+      deletedAt,
+      deletedBy: 'owner',
+      deleteReason: 'manual',
+    }),
+  ]
+  const meta = new Map([
+    ['made-local', { local: true, mode: 'local' }],
+    ['made-local-dead', { local: true, mode: 'local' }],
+  ])
+  const sessions = byId(aggregateSessions(records, { liveIds: new Set(), meta }))
+  const local = sessions.get('made-local')
+  assert.equal(local.local, true)
+  assert.equal(local.mode, 'local')
+  assert.equal(local.deleted, undefined, 'made-local без ручного удаления не deleted')
+  const dead = sessions.get('made-local-dead')
+  assert.equal(dead.deleted, true, 'ручное удаление не теряется')
+  assert.equal(dead.deleteReason, 'manual')
+  assert.equal(dead.local, true, 'режим тоже сохраняется')
+  assert.equal(dead.mode, 'local')
+})
+
+test('host: manual-удаление на made-local сессии — deleted остаётся, local тоже ставится', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-expenses-made-local-manual-'))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    await mkdir(join(home, 'dsh-expenses'), { recursive: true })
+    await mkdir(join(home, 'dsh-sync', 'repo'), { recursive: true })
+    const archivePath = join(home, 'dsh-expenses', 'sessions.json')
+    const deletedAt = '2026-11-29T16:17:49.495Z'
+    await writeFile(archivePath, JSON.stringify({
+      version: 1,
+      sessions: {
+        'session-local-dead': row('session-local-dead', {
+          title: 'Локальная удалённая',
+          titleSource: 'session/title',
+          costUsd: 3,
+          archived: true,
+          deleted: true,
+          deletedAt,
+          deletedBy: 'owner',
+          deleteReason: 'manual',
+        }),
+      },
+    }))
+    const at = '2026-11-25T19:22:51.375Z'
+    await writeFile(join(home, 'dsh-sync', 'repo', 'tombstones.json'), JSON.stringify({
+      version: 2,
+      sessions: { 'session-local-dead': { at, device: 'device-1', reason: 'made-local', by: 'owner' } },
+    }))
+    const sessionQuery = {
+      async listSessions() { return [] },
+      async readTitleSnapshots() { return [] },
+      async readSession() { return { events: [], inheritedEventCount: 0 } },
+    }
+    const fresh = await import(`${new URL('../index.js', import.meta.url).href}?madeLocalManual=${Date.now()}`)
+    const overview = await fresh.readOverview({ get: () => sessionQuery }, { pricing: [], cache: new Map() })
+    const entry = byId(overview).get('session-local-dead')
+    assert.equal(entry.deleted, true, 'manual-удаление сохранено')
+    assert.equal(entry.deleteReason, 'manual')
+    assert.equal(entry.deletedAt, deletedAt)
+    assert.equal(entry.deletedBy, 'owner')
+    assert.equal(entry.local, true, 'made-local режим тоже проставлен')
+    assert.equal(entry.mode, 'local')
+    // Итоги: запись удалённой сессии остаётся в расходах и в строке «удалённые».
+    assert.equal(overview.totals.all.costUsd, 3)
+    assert.deepEqual(overview.totals.deleted, { count: 1, costUsd: 3 })
+    assert.equal(overview.diagnostics.local, 1)
+    assert.equal(overview.diagnostics.deleted, 1)
+    const saved = JSON.parse(await readFile(archivePath, 'utf8'))
+    assert.equal(saved.sessions['session-local-dead'].deleted, true)
+    assert.equal(saved.sessions['session-local-dead'].deleteReason, 'manual')
+    assert.equal(saved.sessions['session-local-dead'].deletedAt, deletedAt)
+    assert.equal(saved.sessions['session-local-dead'].local, true)
   } finally {
     if (previousHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previousHome
