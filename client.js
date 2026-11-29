@@ -28,7 +28,7 @@ window.__ModuleLoader__.load({
     /** Единый канал уведомлений: чужая плашка вместо собственного тоста. */
     const NOTIFY_PUSH_ROUTE = '/api/dsh-notify/push'
     /** Build identity reported to the platform on balance requests. */
-    const CLIENT_VERSION = '0.4.19'
+    const CLIENT_VERSION = '0.4.20'
     const CURRENCY_KEY = 'dsh-expenses:currency'
     const CURRENCIES = ['₽', '$', '¥']
     /** Currency symbol ↔ ISO code, the vocabulary the rate line and the price conversion use. */
