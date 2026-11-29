@@ -173,15 +173,17 @@ test('client.js: панель регистрируется в тех же сло
   const { registered, injected } = await loadClient()
   // Своего слоя поверх экрана у «Расходов» больше нет: уведомления об
   // обновлении рисует общий канал dsh-notify.
-  assert.deepEqual(injected, ['main', 'sidebar.panellist'])
+  assert.deepEqual(injected, ['main', 'sidebar.panellist', 'plugins.detail.section'])
   const names = registered.map(entry => entry.options.name)
-  assert.deepEqual(names, ['main', 'sidebar.panellist'])
+  assert.deepEqual(names, ['main', 'sidebar.panellist', 'plugins.detail.section'])
   const main = registered.find(entry => entry.options.name === 'main')
-  assert.equal(main.options.key, 'expenses')
+  assert.equal(main.options.key, 'plugin-expenses')
   assert.equal(typeof main.component, 'function')
   const rail = registered.find(entry => entry.options.name === 'sidebar.panellist')
-  assert.equal(rail.options.id, 'expenses')
+  assert.equal(rail.options.id, 'plugin-expenses')
   assert.equal(rail.options.label(), 'Расходы')
+  const detail = registered.find(entry => entry.options.name === 'plugins.detail.section')
+  assert.equal(detail.options.id, 'dsh-expenses-detail')
 })
 
 test('client.js: страница оформлена по единому стилю и адаптиву', async () => {
@@ -217,6 +219,14 @@ test('client.js: страница оформлена по единому сти�
   assert.match(css, /\.dsh-exp-button-secondary\{background:transparent/)
   assert.match(css, /\.dsh-exp-button-danger\{/)
   assert.doesNotMatch(css, /#fff\b/, 'white-текста на brand-фоне нет')
+
+  // Чипы — 32/10 как кнопки (не пилюли), аккордеоны — 32/10, карточка плагина.
+  assert.match(css, /\.dsh-exp-chip\{[^}]*height:32px/, 'чип — 32 px')
+  assert.match(css, /\.dsh-exp-chip\{[^}]*border-radius:10px/, 'чип — radius 10')
+  assert.doesNotMatch(css, /\.dsh-exp-chip\{[^}]*border-radius:999px/, 'чип — не пилюля')
+  assert.match(css, /\.dsh-exp-acc-toggle\{[^}]*min-height:32px/, 'аккордеон — 32 px')
+  assert.match(css, /\.dsh-exp-acc-toggle\{[^}]*border-radius:10px/, 'аккордеон — radius 10')
+  assert.match(css, /\.dsh-exp-detail\{[^}]*border-radius:14px/, 'карточка плагина — радиус 14')
 
   // Сетки, выравнивание карточек и футер.
   assert.match(css, /\.dsh-exp-overview\{display:grid;[^}]*align-items:stretch/)

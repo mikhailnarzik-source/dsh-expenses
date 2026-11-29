@@ -13,7 +13,11 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     /** Panel identity: the rail entry id and the `main` slot key are the same. */
-    const PANEL_ID = 'expenses'
+    const PANEL_ID = 'plugin-expenses'
+    /** Короткий id в состоянии видимости dsh-polish — без префикса `plugin-`. */
+    const PANEL_SHORT_ID = 'expenses'
+    const PANEL_VISIBILITY_KEY = 'dsh-polish:panel-visibility'
+    const PANELS_CHANGED_EVENT = 'dsh-polish:panels-changed'
     const NS = 'expenses'
     /** Host route registered by the plugin's Node half. */
     const OVERVIEW_ROUTE = '/api/expenses.overview'
@@ -31,6 +35,33 @@ window.__ModuleLoader__.load({
     const CLIENT_VERSION = '0.4.20'
     const CURRENCY_KEY = 'dsh-expenses:currency'
     const CURRENCIES = ['₽', '$', '¥']
+
+    /** Состояние панелей, которое ведёт dsh-polish (localStorage + событие). */
+    function readPanelState() {
+      try {
+        const raw = globalThis.localStorage?.getItem(PANEL_VISIBILITY_KEY)
+        if (raw === null || raw === undefined || raw === '') return null
+        const parsed = JSON.parse(raw)
+        if (parsed === null || typeof parsed !== 'object') return null
+        const ids = (value) => (Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [])
+        return { visible: ids(parsed.visible), pinned: ids(parsed.pinned), known: ids(parsed.known) }
+      } catch {
+        return null
+      }
+    }
+
+    /**
+     * Закреплена ли панель «Расходы». Состояния ещё нет — панель видна и
+     * закреплена; id вне `known` — тоже. Выключенная панель строку не получает.
+     */
+    function isPanelPinned() {
+      const state = readPanelState()
+      if (state === null) return true
+      const known = state.known.length > 0 ? state.known : [...state.visible, ...state.pinned]
+      if (!known.includes(PANEL_SHORT_ID)) return true
+      if (!state.pinned.includes(PANEL_SHORT_ID)) return false
+      return state.visible.length === 0 || state.visible.includes(PANEL_SHORT_ID)
+    }
     /** Currency symbol ↔ ISO code, the vocabulary the rate line and the price conversion use. */
     const CURRENCY_CODES = { '₽': 'RUB', '$': 'USD', '¥': 'CNY' }
     const CURRENCY_SYMBOLS = { RUB: '₽', USD: '$', CNY: '¥' }
@@ -387,7 +418,7 @@ window.__ModuleLoader__.load({
 .dsh-exp-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .dsh-exp-link{color:var(--dsw-alias-link);font-size:13px;line-height:20px;white-space:nowrap;text-decoration:none;border-radius:4px}
 .dsh-exp-link:hover{text-decoration:underline}
-.dsh-exp-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:17px;white-space:nowrap}
+.dsh-exp-chip{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:12.5px;font-weight:600;line-height:1;white-space:nowrap}
 .dsh-exp-chip::before{content:'';flex:none;width:6px;height:6px;border-radius:50%;background:currentColor}
 .dsh-exp-chip.is-ok{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,transparent);color:var(--dsw-alias-state-success-primary)}
 .dsh-exp-chip.is-warn{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 14%,transparent);color:var(--dsw-alias-state-warn-primary)}
@@ -411,13 +442,13 @@ window.__ModuleLoader__.load({
 .dsh-exp-acc{display:flex;flex-direction:column;min-width:0;border:1px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-layer-1)}
 .dsh-exp-acc.is-danger{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 38%,var(--dsw-alias-border-l2));background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 4%,var(--dsw-alias-bg-layer-1))}
 .dsh-exp-acc-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;min-width:0;padding:10px 12px}
-.dsh-exp-acc-toggle{display:inline-flex;flex:1 1 220px;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;padding:4px 2px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13.5px;font-weight:600;line-height:20px;text-align:left;cursor:pointer}
+.dsh-exp-acc-toggle{box-sizing:border-box;display:inline-flex;flex:1 1 220px;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;min-height:32px;padding:0 10px;border:0;border-radius:10px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13.5px;font-weight:600;line-height:20px;text-align:left;cursor:pointer}
 .dsh-exp-acc-toggle:hover{color:var(--dsw-alias-brand-primary)}
 .dsh-exp-acc-toggle:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary) 55%,transparent);outline-offset:2px}
 .dsh-exp-acc-chevron{flex:none;width:14px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1}
 .dsh-exp-acc-title{min-width:0;overflow-wrap:anywhere}
 .dsh-exp-acc.is-danger .dsh-exp-acc-title{color:var(--dsw-alias-state-error-primary)}
-.dsh-exp-acc-badge{flex:none;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;min-height:22px;padding:1px 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:11.5px;font-weight:600;line-height:16px;white-space:nowrap}
+.dsh-exp-acc-badge{flex:none;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:600;line-height:1;white-space:nowrap}
 .dsh-exp-acc-badge::before{content:'';flex:none;width:6px;height:6px;border-radius:50%;background:currentColor}
 .dsh-exp-acc.is-danger .dsh-exp-acc-badge{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 45%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 12%,transparent);color:var(--dsw-alias-state-error-primary)}
 .dsh-exp-acc-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:auto;min-width:0}
@@ -443,6 +474,11 @@ window.__ModuleLoader__.load({
 .dsh-exp-topups-embedded .dsh-exp-topups-hint{display:none}
 .dsh-exp-topups-empty{min-height:64px}
 .dsh-exp-danger-note{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;text-align:justify;hyphens:auto}
+.dsh-exp-detail{display:flex;flex-direction:column;gap:10px;box-sizing:border-box;min-width:0;padding:16px;border:1px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-layer-1)}
+.dsh-exp-detail-title{display:flex;align-items:center;gap:8px;margin:0;font-size:14px;font-weight:600;line-height:20px;min-width:0;overflow-wrap:anywhere}
+.dsh-exp-detail-title::before{content:'';flex:0 0 auto;width:3px;height:14px;border-radius:2px;background:var(--dsw-alias-brand-primary)}
+.dsh-exp-detail-text{margin:0;color:var(--dsw-alias-label-secondary);font-size:12.5px;line-height:18px;text-align:justify;hyphens:auto;overflow-wrap:anywhere}
+.dsh-exp-detail-meta{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
 /* Адаптив: 900 — одна колонка обзора, 640 — компактные отступы. */
 @media (max-width:900px){.dsh-exp-overview{grid-template-columns:minmax(0,1fr)}.dsh-exp-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dsh-exp-balance-columns{grid-template-columns:minmax(0,1fr)}.dsh-exp-balance-col + .dsh-exp-balance-col{border-left:0;padding-left:0;border-top:.5px solid var(--dsw-alias-border-l1);padding-top:12px}}
 @media (max-width:640px){.dsh-exp-content{padding:16px 16px 32px}.dsh-exp-heading{gap:10px}.dsh-exp-actions{width:100%;justify-content:flex-start}.dsh-exp-actions .dsh-exp-button{flex:1 1 auto}.dsh-exp-card,.dsh-exp-pricing,.dsh-exp-topups{padding:14px}.dsh-exp-search{flex:1 1 100%}.dsh-exp-count{margin-left:0;flex:1 1 100%}.dsh-exp-field{flex:1 1 45%;max-width:none}.dsh-exp-filters .dsh-exp-button{margin-left:0;flex:1 1 100%}.dsh-exp-table{min-width:640px}.dsh-exp-table th,.dsh-exp-table td{padding:8px}.dsh-exp-balance-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dsh-exp-acc-head{padding:10px}.dsh-exp-acc-toggle{flex:1 1 100%}.dsh-exp-acc-actions{width:100%;margin-left:0}.dsh-exp-acc-body{padding:10px}.dsh-exp-save-actions{width:100%;margin-left:0}.dsh-exp-save-actions .dsh-exp-button{flex:1 1 auto}.dsh-exp-table-scroll{max-height:min(64vh,520px)}}
@@ -2430,6 +2466,27 @@ window.__ModuleLoader__.load({
       }))
     }
 
+    /**
+     * Секция на странице плагина в «Плагинах»: короткая карточка «Расходы»,
+     * чтобы плагин был виден в карточке, а не только в левой панели.
+     */
+    function DetailSection(props) {
+      const subject = props?.subject
+      const packageName =
+        subject?.kind === 'bundle' && typeof subject?.pkg?.name === 'string'
+          ? subject.pkg.name
+          : typeof subject?.id === 'string'
+            ? subject.id
+            : ''
+      if (packageName !== 'dsh-expenses') return null
+      return h('section', { className: 'dsh-exp-detail', 'aria-label': translate('title') },
+        h('style', null, CSS),
+        h('h2', { className: 'dsh-exp-detail-title' }, translate('title')),
+        h('p', { className: 'dsh-exp-detail-text' }, translate('subtitle')),
+        h('p', { className: 'dsh-exp-detail-text' }, translate('moreHint')),
+      )
+    }
+
     /** Locale lookup with a literal fallback, so a missing dictionary never prints a key. */
     let bound
     function translate(key) {
@@ -2533,12 +2590,59 @@ window.__ModuleLoader__.load({
           name: 'main',
           key: PANEL_ID,
         }, ExpensesPage))
-        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-          name: 'sidebar.panellist',
-          id: PANEL_ID,
-          order: 5,
-          label: () => translate('panel'),
-        }, ExpensesIcon))
+        // dsh-polish ведёт видимость/закрепление панелей: main-страница есть
+        // всегда (плагин виден в «Плагинах»), строка левой панели — только пока
+        // панель закреплена. Регистрация динамическая, снимается через disposer.
+        let disposePanelRow = null
+        const unregisterPanelRow = () => {
+          const dispose = disposePanelRow
+          disposePanelRow = null
+          if (typeof dispose !== 'function') return
+          try {
+            dispose()
+          } catch (error) {
+            console.error('[dsh-expenses] не удалось снять строку левой панели:', error)
+          }
+        }
+        const registerPanelRow = () => {
+          if (disposePanelRow !== null) return
+          try {
+            const dispose = ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+              name: 'sidebar.panellist',
+              id: PANEL_ID,
+              order: 5,
+              label: () => translate('panel'),
+            }, ExpensesIcon))
+            disposePanelRow = typeof dispose === 'function' ? dispose : () => {}
+          } catch (error) {
+            console.error('[dsh-expenses] пункт в левой панели недоступен:', error)
+          }
+        }
+        const syncPanelRow = () => {
+          if (isPanelPinned()) registerPanelRow()
+          else unregisterPanelRow()
+        }
+        syncPanelRow()
+        const onPanelsChanged = () => syncPanelRow()
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener(PANELS_CHANGED_EVENT, onPanelsChanged)
+        }
+        ctx.effect(() => () => {
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener(PANELS_CHANGED_EVENT, onPanelsChanged)
+          }
+          unregisterPanelRow()
+        }, 'expenses: panel row')
+        // Карточка на странице «Плагины»: без неё плагина нет в карточке (п.13.7).
+        try {
+          ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({
+            name: 'plugins.detail.section',
+            id: 'dsh-expenses-detail',
+            order: 48,
+          }, DetailSection))
+        } catch (error) {
+          console.error('[dsh-expenses] секция на странице плагина недоступна:', error)
+        }
       },
     }
   },

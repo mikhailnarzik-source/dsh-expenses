@@ -22,7 +22,7 @@ const PACKAGE = JSON.parse(await readFile(new URL('../package.json', import.meta
 
 const PLUGIN = "dsh-expenses"
 const PACKAGE_NAME = PACKAGE.name
-const VERSION = "0.4.20"
+const VERSION = "0.4.21"
 const ROOT_SELECTOR = ".dsh-exp-page"
 const ARCH = "inner"
 const INNER_SELECTOR = ".dsh-exp-scroll"
@@ -318,9 +318,17 @@ test('main-панель: корень ограничивает высоту и �
   }
 })
 
-test('секция plugins.detail.section плагином не регистрируется', () => {
-  const names = boot().map((slot) => slot.options?.name)
-  assert.ok(!names.includes('plugins.detail.section'), 'неожиданная секция plugins.detail.section')
+test('секция plugins.detail.section регистрируется и рендерит карточку «Расходы»', () => {
+  const slots = boot()
+  const names = slots.map((slot) => slot.options?.name)
+  assert.ok(names.includes('plugins.detail.section'), 'секция plugins.detail.section зарегистрирована')
+  const tree = renderSlot(slots, 'plugins.detail.section', { subject: { kind: 'bundle', pkg: { name: PACKAGE_NAME } } })
+  const card = findAll(tree, (element) => element.props?.className === 'dsh-exp-detail')[0]
+  assert.ok(card, 'карточка плагина отрисована')
+  assert.ok(collectCss(tree).includes('.dsh-exp-detail'), 'карточка подключает свой стиль')
+  // Чужой плагин карточку «Расходов» не получает.
+  const foreign = renderSlot(slots, 'plugins.detail.section', { subject: { kind: 'bundle', pkg: { name: 'other-plugin' } } })
+  assert.equal(findAll(foreign, (element) => element.props?.className === 'dsh-exp-detail').length, 0)
 })
 
 
