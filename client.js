@@ -31,6 +31,8 @@ window.__ModuleLoader__.load({
     const UPDATE_APPLY_ROUTE = '/api/expenses.update.apply'
     /** Единый канал уведомлений: чужая плашка вместо собственного тоста. */
     const NOTIFY_PUSH_ROUTE = '/api/dsh-notify/push'
+    /** Host-маршрут бюджета: настройки лимитов и текущая оценка периодов. */
+    const BUDGET_ROUTE = '/api/expenses.budget'
     /** Build identity reported to the platform on balance requests. */
     const CLIENT_VERSION = '0.4.22'
     const CURRENCY_KEY = 'dsh-expenses:currency'
@@ -93,6 +95,9 @@ window.__ModuleLoader__.load({
     const PERIODS = ['all', 'today', '7d', '30d', 'custom']
     /** Session modes for the «все / облачные / локальные» filter. */
     const MODES = ['all', 'cloud', 'local']
+    /** Периоды бюджета и режимы порога предупреждения. */
+    const BUDGET_PERIODS = ['day', 'week', 'month']
+    const BUDGET_THRESHOLD_MODES = ['percent', 'usd']
     const DAY_MS = 24 * 60 * 60 * 1000
     /** Russian plural forms of the copies a row collapses. */
     const COPY_FORMS = ['копия', 'копии', 'копий']
@@ -257,6 +262,31 @@ window.__ModuleLoader__.load({
       dangerConfirm: 'Нажмите ещё раз, чтобы сбросить',
       dangerDone: 'Настройки панели сброшены.',
       balanceTopUpsTitle: 'Пополнения',
+      /* Бюджет: лимиты, состояния и подсказки. */
+      budgetTitle: 'Бюджет',
+      budgetHint: 'Дневной, недельный и месячный лимиты задаются в долларах. День считается по фактическим тратам за сегодня, неделя и месяц — по дате создания сессий; субагенты входят в родителя, копии не складываются.',
+      budgetNotifyHint: 'При достижении порога или превышении лимита «Расходы» один раз за период отправляют уведомление в dsh-notify; при недоступном канале — тихо.',
+      budgetDay: 'День',
+      budgetWeek: 'Неделя',
+      budgetMonth: 'Месяц',
+      budgetLimit: 'лимит, $',
+      budgetThreshold: 'Порог',
+      budgetThresholdPercent: 'процент',
+      budgetThresholdAmount: 'сумма, $',
+      budgetOf: 'из',
+      budgetStateOk: 'в пределах',
+      budgetStateWarn: 'порог',
+      budgetStateOver: 'превышение',
+      budgetLimitNotSet: 'лимит не задан',
+      budgetNotSet: 'лимиты не заданы',
+      budgetThresholdAt: 'Порог',
+      budgetRemaining: 'осталось',
+      budgetUnknown: 'без цены',
+      budgetSave: 'Сохранить бюджет',
+      budgetSaved: 'Бюджет сохранён',
+      budgetSaveFailed: 'Не удалось сохранить бюджет',
+      budgetCurrency: 'Валюта отображения',
+      budgetProgress: 'Прогресс бюджета',
     }
 
     const CSS = `
@@ -345,6 +375,28 @@ window.__ModuleLoader__.load({
 .dsh-exp-topup-amount{color:var(--dsw-alias-state-success-primary);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
 .dsh-exp-topups-empty{display:flex;flex:1;align-items:center;justify-content:center;margin:8px 0 0;text-align:center}
 .dsh-exp-topups-hint{margin-top:auto;padding-top:10px}
+/* Карточка «Бюджет»: лимиты, прогресс-полосы и состояния периодов. */
+.dsh-exp-budget-card{--exp-accent:var(--dsw-alias-state-warn-primary);margin-bottom:16px;gap:14px}
+.dsh-exp-budget-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;min-width:0}
+.dsh-exp-budget-title-wrap{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}
+.dsh-exp-budget-currency{flex:none;width:auto;min-width:64px;max-width:96px}
+.dsh-exp-budget-rows{display:flex;flex-direction:column;gap:12px;min-width:0}
+.dsh-exp-budget-row{display:flex;flex-direction:column;gap:6px;min-width:0;padding:12px;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-2)}
+.dsh-exp-budget-row-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-width:0}
+.dsh-exp-budget-period{color:var(--dsw-alias-label-primary);font-size:13.5px;font-weight:600;line-height:20px}
+.dsh-exp-budget-figures{margin-left:auto;color:var(--dsw-alias-label-secondary);font-size:12.5px;line-height:18px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.dsh-exp-budget-figures b{color:var(--dsw-alias-label-primary);font-weight:600}
+.dsh-exp-budget-bar{position:relative;display:block;box-sizing:border-box;width:100%;min-width:0;height:8px;overflow:hidden;border-radius:4px;background:color-mix(in srgb,var(--dsw-alias-label-caption) 24%,transparent)}
+.dsh-exp-budget-fill{position:absolute;inset:0 auto 0 0;display:block;height:100%;border-radius:4px;background:var(--dsw-alias-brand-primary);transition:width .2s ease}
+.dsh-exp-budget-fill.is-ok{background:var(--dsw-alias-state-success-primary)}
+.dsh-exp-budget-fill.is-warn{background:var(--dsw-alias-state-warn-primary)}
+.dsh-exp-budget-fill.is-bad{background:var(--dsw-alias-state-error-primary)}
+.dsh-exp-budget-row-note{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;text-align:justify;hyphens:auto;overflow-wrap:anywhere}
+.dsh-exp-budget-fields{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 12px;min-width:0}
+.dsh-exp-budget-fields .dsh-exp-field{flex:0 1 132px;max-width:180px}
+.dsh-exp-budget-hint{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;text-align:justify;hyphens:auto}
+.dsh-exp-budget-note{margin:0;color:var(--dsw-alias-state-success-primary);font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.dsh-exp-budget-note.is-error{color:var(--dsw-alias-state-error-primary)}
 /* Пагинация. */
 .dsh-exp-pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;min-width:0}
 .dsh-exp-pager-label{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
@@ -481,7 +533,7 @@ window.__ModuleLoader__.load({
 .dsh-exp-detail-meta{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
 /* Адаптив: 900 — одна колонка обзора, 640 — компактные отступы. */
 @media (max-width:900px){.dsh-exp-overview{grid-template-columns:minmax(0,1fr)}.dsh-exp-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dsh-exp-balance-columns{grid-template-columns:minmax(0,1fr)}.dsh-exp-balance-col + .dsh-exp-balance-col{border-left:0;padding-left:0;border-top:.5px solid var(--dsw-alias-border-l1);padding-top:12px}}
-@media (max-width:640px){.dsh-exp-content{padding:16px 16px 32px}.dsh-exp-heading{gap:10px}.dsh-exp-actions{width:100%;justify-content:flex-start}.dsh-exp-actions .dsh-exp-button{flex:1 1 auto}.dsh-exp-card,.dsh-exp-pricing,.dsh-exp-topups{padding:14px}.dsh-exp-search{flex:1 1 100%}.dsh-exp-count{margin-left:0;flex:1 1 100%}.dsh-exp-field{flex:1 1 45%;max-width:none}.dsh-exp-filters .dsh-exp-button{margin-left:0;flex:1 1 100%}.dsh-exp-table{min-width:640px}.dsh-exp-table th,.dsh-exp-table td{padding:8px}.dsh-exp-balance-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dsh-exp-acc-head{padding:10px}.dsh-exp-acc-toggle{flex:1 1 100%}.dsh-exp-acc-actions{width:100%;margin-left:0}.dsh-exp-acc-body{padding:10px}.dsh-exp-save-actions{width:100%;margin-left:0}.dsh-exp-save-actions .dsh-exp-button{flex:1 1 auto}.dsh-exp-table-scroll{max-height:min(64vh,520px)}}
+@media (max-width:640px){.dsh-exp-content{padding:16px 16px 32px}.dsh-exp-heading{gap:10px}.dsh-exp-actions{width:100%;justify-content:flex-start}.dsh-exp-actions .dsh-exp-button{flex:1 1 auto}.dsh-exp-card,.dsh-exp-pricing,.dsh-exp-topups{padding:14px}.dsh-exp-search{flex:1 1 100%}.dsh-exp-count{margin-left:0;flex:1 1 100%}.dsh-exp-field{flex:1 1 45%;max-width:none}.dsh-exp-filters .dsh-exp-button{margin-left:0;flex:1 1 100%}.dsh-exp-table{min-width:640px}.dsh-exp-table th,.dsh-exp-table td{padding:8px}.dsh-exp-balance-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dsh-exp-acc-head{padding:10px}.dsh-exp-acc-toggle{flex:1 1 100%}.dsh-exp-acc-actions{width:100%;margin-left:0}.dsh-exp-acc-body{padding:10px}.dsh-exp-save-actions{width:100%;margin-left:0}.dsh-exp-save-actions .dsh-exp-button{flex:1 1 auto}.dsh-exp-table-scroll{max-height:min(64vh,520px)}.dsh-exp-budget-row{padding:10px}.dsh-exp-budget-fields .dsh-exp-field{flex:1 1 45%;max-width:none}.dsh-exp-budget-currency{max-width:100%}.dsh-exp-budget-figures{margin-left:0;width:100%}}
     `
 
     /** Read one stored preference without letting a browser restriction crash the panel. */
@@ -578,6 +630,125 @@ window.__ModuleLoader__.load({
     function deletedCounterText(count, t) {
       const number = Math.max(0, Math.trunc(Number(count) || 0))
       return number === 0 ? '' : `${t('deletedCount')}: ${formatTokens(number)}`
+    }
+
+    /* --- Бюджет: черновик настроек, сохранение и подписи состояний --- */
+
+    /** Пустой черновик бюджета: лимиты не заданы, порог 80 %. */
+    function emptyBudgetDraft() {
+      return { limits: { day: '', week: '', month: '' }, threshold: { mode: 'percent', value: '80' } }
+    }
+
+    /** Число в строку поля: 0 и мусор читаются как «не задано» (пустое поле). */
+    function budgetFieldText(value) {
+      const number = Number(value)
+      return Number.isFinite(number) && number > 0 ? String(number) : ''
+    }
+
+    /** Настройки с Host → черновик полей; форма всегда полная, даже если файла ещё нет. */
+    function budgetDraftFromSettings(settings) {
+      const source = settings !== null && typeof settings === 'object' ? settings : {}
+      const limits = source.limits !== null && typeof source.limits === 'object' ? source.limits : {}
+      const threshold = source.threshold !== null && typeof source.threshold === 'object' ? source.threshold : {}
+      const mode = threshold.mode === 'usd' ? 'usd' : 'percent'
+      const percent = budgetFieldText(threshold.value) || '80'
+      return {
+        limits: {
+          day: budgetFieldText(limits.day),
+          week: budgetFieldText(limits.week),
+          month: budgetFieldText(limits.month),
+        },
+        threshold: {
+          mode,
+          value: mode === 'percent' ? percent : budgetFieldText(threshold.value),
+        },
+      }
+    }
+
+    /** Одно поле черновика в число: запятая как разделитель, отрицательное — ноль. */
+    function budgetFieldNumber(value) {
+      const text = String(value ?? '').trim().replace(/[\s\u00a0]/g, '').replace(',', '.')
+      if (text === '') return 0
+      const number = Number(text)
+      return Number.isFinite(number) && number > 0 ? number : 0
+    }
+
+    /** Черновик полей → настройки для POST: проценты зажимаются в 1–100. */
+    function budgetSettingsFromDraft(draft) {
+      const source = draft !== null && typeof draft === 'object' ? draft : emptyBudgetDraft()
+      const limits = {}
+      for (const period of BUDGET_PERIODS) limits[period] = budgetFieldNumber(source.limits?.[period])
+      const mode = source.threshold?.mode === 'usd' ? 'usd' : 'percent'
+      let value = budgetFieldNumber(source.threshold?.value)
+      if (mode === 'percent') value = Math.min(100, Math.max(1, value || 80))
+      return { version: 1, enabled: true, limits, threshold: { mode, value } }
+    }
+
+    /** CSS-класс полосы/чипа по уровню периода. */
+    function budgetLevelClass(level) {
+      if (level === 'over') return 'is-bad'
+      if (level === 'warn') return 'is-warn'
+      if (level === 'ok') return 'is-ok'
+      return 'is-off'
+    }
+
+    /** Подпись состояния периода: «в пределах» / «порог» / «превышение». */
+    function budgetLevelText(level, t) {
+      if (level === 'over') return t('budgetStateOver')
+      if (level === 'warn') return t('budgetStateWarn')
+      if (level === 'ok') return t('budgetStateOk')
+      return t('budgetLimitNotSet')
+    }
+
+    /** Подпись периода в карточке. */
+    function budgetPeriodLabel(id, t) {
+      if (id === 'week') return t('budgetWeek')
+      if (id === 'month') return t('budgetMonth')
+      return t('budgetDay')
+    }
+
+    /** Ширина полосы прогресса: 0–100 %, превышение упирается в 100. */
+    function budgetProgressWidth(percent) {
+      const number = Number(percent)
+      if (!Number.isFinite(number) || number <= 0) return 0
+      return Math.min(100, Math.round(number))
+    }
+
+    /** Прочитать настройки и оценку бюджета с Host (нужно, если обзор пришёл без budget). */
+    async function fetchBudget() {
+      const response = await fetch(BUDGET_ROUTE, { credentials: 'same-origin', cache: 'no-store' })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const data = await response.json()
+      if (data === null || typeof data !== 'object' || data.ok !== true || data.evaluation === undefined) {
+        throw new Error('unexpected response')
+      }
+      return data
+    }
+
+    /** Сохранить настройки бюджета на Host; ответ содержит пересчитанную оценку. */
+    async function postBudget(settings) {
+      const response = await fetch(BUDGET_ROUTE, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ settings }),
+      })
+      let data = null
+      try {
+        data = await response.json()
+      } catch {
+        data = null
+      }
+      if (!response.ok) {
+        throw new Error(data !== null && typeof data === 'object' && typeof data.error === 'string'
+          ? data.error
+          : `HTTP ${response.status}`)
+      }
+      if (data === null || typeof data !== 'object' || data.ok !== true || data.evaluation === undefined) {
+        throw new Error('unexpected response')
+      }
+      return data
     }
 
     /** Convert a USD figure (cost or per-million price) into the display currency. */
@@ -1811,6 +1982,154 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dsh-exp-card-note' }, t('balanceFooterHint'))))
     }
 
+    /**
+     * Карточка «Бюджет»: лимиты в долларах, прогресс по дню/неделе/месяцу,
+     * состояния «в пределах / порог / превышение» и поля с общим «Сохранить».
+     * Суммы приходят с Host в USD и показываются в выбранной валюте панели.
+     */
+    function BudgetCard(props) {
+      const t = props.t
+      const evaluation = props.evaluation !== null && typeof props.evaluation === 'object' ? props.evaluation : null
+      const draft = props.draft !== null && typeof props.draft === 'object' ? props.draft : budgetDraftFromSettings(evaluation?.settings)
+      const currency = CURRENCIES.includes(props.currency) ? props.currency : CURRENCIES[0]
+      const symbol = CURRENCY_SYMBOLS[CURRENCY_CODES[currency]] ?? '$'
+      const toDisplay = typeof props.toDisplay === 'function' ? props.toDisplay : value => value
+      const onDraft = typeof props.onDraft === 'function' ? props.onDraft : () => {}
+      const onCurrency = typeof props.onCurrency === 'function' ? props.onCurrency : () => {}
+      const money = (usd) => {
+        if (usd === null || usd === undefined) return '—'
+        const value = toDisplay(usd)
+        return value === null || value === undefined ? '—' : formatMoney(value, symbol)
+      }
+      const rawThreshold = evaluation?.settings?.threshold
+      const threshold = rawThreshold !== null && typeof rawThreshold === 'object'
+        ? rawThreshold
+        : { mode: 'percent', value: 80 }
+      const thresholdText = (period) => {
+        if (threshold.mode === 'usd') return `${t('budgetThresholdAt')} ${money(period.thresholdUsd ?? 0)}`
+        const percent = Number(threshold.value)
+        return `${t('budgetThresholdAt')} ${Number.isFinite(percent) ? `${percent} %` : '—'} · ${money(period.thresholdUsd ?? 0)}`
+      }
+      const periods = evaluation !== null && Array.isArray(evaluation.periods)
+        ? evaluation.periods
+        : BUDGET_PERIODS.map(id => ({ id, limit: 0, spent: 0, thresholdUsd: 0, percent: 0, remaining: 0, level: 'off', unknown: 0 }))
+      const worst = evaluation !== null && typeof evaluation.worst === 'string' ? evaluation.worst : 'off'
+      const note = typeof props.note === 'string' ? props.note : ''
+      const thresholdMode = draft.threshold?.mode === 'usd' ? 'usd' : 'percent'
+      const limitField = (period) => h('label', {
+        key: period,
+        className: 'dsh-exp-field',
+        title: `${budgetPeriodLabel(period, t)}: ${t('budgetLimit')}`,
+      },
+        h('span', { className: 'dsh-exp-field-label' }, `${budgetPeriodLabel(period, t)} · ${t('budgetLimit')}`),
+        h('input', {
+          className: 'dsh-exp-input',
+          type: 'number',
+          min: '0',
+          step: 'any',
+          inputMode: 'decimal',
+          placeholder: '0',
+          value: draft.limits?.[period] ?? '',
+          'aria-label': `${budgetPeriodLabel(period, t)}: ${t('budgetLimit')}`,
+          onChange: event => onDraft('limits', period, event.target.value),
+        }))
+      const row = (period) => {
+        const level = typeof period.level === 'string' ? period.level : 'off'
+        const limit = Number(period.limit) || 0
+        const spent = Number(period.spent) || 0
+        const width = budgetProgressWidth(period.percent)
+        const hint = level === 'off'
+          ? t('budgetLimitNotSet')
+          : [
+              thresholdText(period),
+              `${t('budgetRemaining')} ${money(period.remaining)}`,
+              Number(period.unknown) > 0 ? `${t('budgetUnknown')}: ${formatTokens(period.unknown)}` : '',
+            ].filter(part => part !== '').join(' · ')
+        return h('div', {
+          key: period.id,
+          className: 'dsh-exp-budget-row',
+          'data-budget-period': period.id,
+          'data-budget-state': level,
+        },
+          h('div', { className: 'dsh-exp-budget-row-head' },
+            h('span', { className: 'dsh-exp-budget-period' }, budgetPeriodLabel(period.id, t)),
+            h('span', { className: 'dsh-exp-budget-figures' },
+              limit > 0
+                ? [
+                    h('b', { key: 'spent' }, money(spent)),
+                    ` ${t('budgetOf')} ${money(limit)} · ${Math.round(Number(period.percent) || 0)} %`,
+                  ]
+                : '—'),
+            h('span', { className: `dsh-exp-chip ${budgetLevelClass(level)}`, title: hint }, budgetLevelText(level, t))),
+          h('div', {
+            className: 'dsh-exp-budget-bar',
+            role: 'progressbar',
+            'aria-label': `${budgetPeriodLabel(period.id, t)} · ${t('budgetProgress')}`,
+            'aria-valuemin': 0,
+            'aria-valuemax': 100,
+            'aria-valuenow': width,
+            ...(limit > 0 ? { 'aria-valuetext': `${Math.round(Number(period.percent) || 0)} %` } : {}),
+          }, h('span', { className: `dsh-exp-budget-fill ${budgetLevelClass(level)}`, style: { width: `${width}%` } })),
+          h('p', { className: 'dsh-exp-budget-row-note' }, hint))
+      }
+      return h('section', { className: 'dsh-exp-card dsh-exp-budget-card', 'aria-label': t('budgetTitle') },
+        h('div', { className: 'dsh-exp-budget-head' },
+          h('div', { className: 'dsh-exp-budget-title-wrap' },
+            h('span', { className: 'dsh-exp-card-title' }, t('budgetTitle')),
+            h('span', { className: `dsh-exp-chip ${budgetLevelClass(worst)}`, role: 'status' },
+              worst === 'off' ? t('budgetNotSet') : budgetLevelText(worst, t))),
+          h('label', { className: 'dsh-exp-field dsh-exp-budget-currency-wrap', title: t('budgetCurrency') },
+            h('span', { className: 'dsh-exp-field-label' }, t('budgetCurrency')),
+            h('select', {
+              className: 'dsh-exp-select dsh-exp-budget-currency',
+              value: currency,
+              'aria-label': t('budgetCurrency'),
+              onChange: event => onCurrency(event.target.value),
+            }, CURRENCIES.map(item => h('option', { key: item, value: item }, item))))),
+        h('div', { className: 'dsh-exp-budget-rows' }, periods.map(row)),
+        h('div', { className: 'dsh-exp-budget-fields' },
+          BUDGET_PERIODS.map(limitField),
+          h('label', { className: 'dsh-exp-field' },
+            h('span', { className: 'dsh-exp-field-label' }, t('budgetThreshold')),
+            h('select', {
+              className: 'dsh-exp-select',
+              value: thresholdMode,
+              'aria-label': t('budgetThreshold'),
+              onChange: event => onDraft('threshold', 'mode', event.target.value),
+            },
+              h('option', { value: 'percent' }, t('budgetThresholdPercent')),
+              h('option', { value: 'usd' }, t('budgetThresholdAmount')))),
+          h('label', {
+            className: 'dsh-exp-field',
+            title: thresholdMode === 'usd' ? t('budgetThresholdAmount') : t('budgetThresholdPercent'),
+          },
+            h('span', { className: 'dsh-exp-field-label' }, thresholdMode === 'usd' ? t('budgetThresholdAmount') : t('budgetThresholdPercent')),
+            h('input', {
+              className: 'dsh-exp-input',
+              type: 'number',
+              ...(thresholdMode === 'usd'
+                ? { min: '0', step: 'any', placeholder: '0' }
+                : { min: '1', max: '100', step: '1' }),
+              inputMode: 'decimal',
+              value: draft.threshold?.value ?? '',
+              'aria-label': t('budgetThreshold'),
+              onChange: event => onDraft('threshold', 'value', event.target.value),
+            }))),
+        h(SaveRow, {
+          dirty: props.dirty === true,
+          busy: props.busy === true,
+          dirtyLabel: t('changesPresent'),
+          cleanLabel: t('changesNone'),
+          saveLabel: t('budgetSave'),
+          revertLabel: t('filtersRevert'),
+          onSave: props.onSave,
+          onRevert: props.onRevert,
+        }),
+        note === '' ? null : h('p', { className: props.noteError === true ? 'dsh-exp-budget-note is-error' : 'dsh-exp-budget-note', role: 'status' }, note),
+        h('p', { className: 'dsh-exp-budget-hint', title: t('budgetNotifyHint') }, t('budgetHint')),
+        h('p', { className: 'dsh-exp-budget-hint' }, t('budgetNotifyHint')))
+    }
+
     /** Одна карточка «Баланс»: баланс, метрики и пополнения в двух колонках. */
     function BalanceSection(props) {
       return h('div', { className: 'dsh-exp-overview' },
@@ -1923,6 +2242,14 @@ window.__ModuleLoader__.load({
       const [updateBusy, setUpdateBusy] = React.useState(false)
       const [updateResult, setUpdateResult] = React.useState(null)
       const [updateNote, setUpdateNote] = React.useState('')
+      /** Оценка бюджета с Host: настройки лимитов и суммы периодов. */
+      const [budget, setBudget] = React.useState(null)
+      /** Черновик полей бюджета: применяется кнопкой «Сохранить бюджет». */
+      const [budgetDraft, setBudgetDraft] = React.useState(null)
+      const [budgetBusy, setBudgetBusy] = React.useState(false)
+      const [budgetNote, setBudgetNote] = React.useState('')
+      /** Заметка бюджета — ошибка (красная) или успех (зелёная). */
+      const [budgetNoteError, setBudgetNoteError] = React.useState(false)
       const mounted = React.useRef(true)
 
       React.useEffect(() => () => {
@@ -1941,6 +2268,8 @@ window.__ModuleLoader__.load({
           }
           if (!mounted.current) return
           setSnapshot({ data, status: 'ready', error: null, updatedAt: Date.now() })
+          // Бюджет приходит вместе с обзором: отдельный запрос не нужен.
+          if (data.budget !== undefined && data.budget !== null) setBudget(data.budget)
         } catch (error) {
           if (!mounted.current) return
           setSnapshot(current => ({
@@ -1991,6 +2320,19 @@ window.__ModuleLoader__.load({
         }
       }, [load, loadBalance, loadRates])
 
+      // Старый ответ обзора без поля budget (обновили только панель): догружаем
+      // настройки отдельным маршрутом — карточка «Бюджет» не остаётся пустой.
+      React.useEffect(() => {
+        if (budget !== null) return undefined
+        let cancelled = false
+        fetchBudget()
+          .then((answer) => { if (!cancelled && answer.evaluation !== undefined) setBudget(answer.evaluation) })
+          .catch(() => {})
+        return () => {
+          cancelled = true
+        }
+      }, [budget])
+
       const data = snapshot.data
       const symbol = CURRENCIES.includes(currency) ? currency : CURRENCIES[0]
       const rateData = rates.status === 'ready' && rates.data !== null && typeof rates.data === 'object' ? rates.data : null
@@ -1998,6 +2340,10 @@ window.__ModuleLoader__.load({
       const displayCode = rateData !== null || requestedCode === 'USD' ? requestedCode : 'USD'
       const displaySymbol = CURRENCY_SYMBOLS[displayCode]
       const toDisplay = (usd) => toDisplayCurrency(usd, displayCode, rateData)
+      // Бюджет: применённые настройки с Host и текущий черновик полей.
+      const appliedBudgetDraft = budgetDraftFromSettings(budget === null ? null : budget.settings)
+      const draftBudget = budgetDraft === null ? appliedBudgetDraft : budgetDraft
+      const budgetDirty = JSON.stringify(draftBudget) !== JSON.stringify(appliedBudgetDraft)
       const totals = data === null
         ? {
             today: { input: 0, cacheHit: 0, output: 0, requests: 0, toolCalls: 0, costUsd: null },
@@ -2119,6 +2465,9 @@ window.__ModuleLoader__.load({
         setQuery('')
         setExpandedRows({})
         setShowBreakdown(false)
+        setBudgetDraft(null)
+        setBudgetNote('')
+        setBudgetNoteError(false)
         setPage(1)
         setDangerArmed(false)
         setDangerNote(t('dangerDone'))
@@ -2132,6 +2481,47 @@ window.__ModuleLoader__.load({
           else next[id] = true
           return next
         })
+      }
+
+      /** Правка одного поля черновика бюджета; карточка меняется только по «Сохранить». */
+      const setBudgetField = (section, key, value) => {
+        setBudgetDraft((current) => {
+          const base = current === null ? appliedBudgetDraft : current
+          const next = {
+            limits: { ...(base.limits ?? {}) },
+            threshold: { ...(base.threshold ?? {}) },
+          }
+          if (section === 'limits') next.limits[key] = value
+          else next.threshold[key] = value
+          return next
+        })
+        setBudgetNote('')
+        setBudgetNoteError(false)
+      }
+
+      /** Сохранить лимиты и порог на Host; в ответ приходит пересчитанная оценка. */
+      const saveBudget = async () => {
+        setBudgetBusy(true)
+        setBudgetNote('')
+        setBudgetNoteError(false)
+        try {
+          const answer = await postBudget(budgetSettingsFromDraft(draftBudget))
+          if (answer.evaluation !== undefined) setBudget(answer.evaluation)
+          setBudgetDraft(null)
+          setBudgetNote(t('budgetSaved'))
+        } catch (error) {
+          setBudgetNoteError(true)
+          setBudgetNote(`${t('budgetSaveFailed')}: ${messageOf(error)}`)
+        } finally {
+          setBudgetBusy(false)
+        }
+      }
+
+      /** Вернуть поля бюджета к сохранённым настройкам. */
+      const revertBudget = () => {
+        setBudgetDraft(null)
+        setBudgetNote('')
+        setBudgetNoteError(false)
       }
 
       /** Ask the host for a fresh GitHub check and show the outcome next to the button. */
@@ -2240,6 +2630,26 @@ window.__ModuleLoader__.load({
               rateText,
               symbol: displaySymbol,
               t,
+            }),
+            h(BudgetCard, {
+              t,
+              evaluation: budget,
+              draft: draftBudget,
+              dirty: budgetDirty,
+              busy: budgetBusy,
+              note: budgetNote,
+              noteError: budgetNoteError,
+              currency: symbol,
+              symbol: displaySymbol,
+              toDisplay,
+              onCurrency: (next) => {
+                const value = CURRENCIES.includes(next) ? next : CURRENCIES[0]
+                setCurrency(value)
+                store(CURRENCY_KEY, value)
+              },
+              onDraft: setBudgetField,
+              onSave: saveBudget,
+              onRevert: revertBudget,
             }),
             h('div', { className: 'dsh-exp-cards' },
               h(TotalCard, { title: t('today'), totals: totals.today, cost: toDisplay(totals.today.costUsd), symbol: displaySymbol, t }),
@@ -2544,6 +2954,18 @@ window.__ModuleLoader__.load({
         migrateLegacyTopUps,
         pushUpdateNotice,
         NOTIFY_PUSH_ROUTE,
+        BUDGET_ROUTE,
+        BUDGET_PERIODS,
+        BUDGET_THRESHOLD_MODES,
+        emptyBudgetDraft,
+        budgetDraftFromSettings,
+        budgetSettingsFromDraft,
+        budgetLevelClass,
+        budgetLevelText,
+        budgetPeriodLabel,
+        budgetProgressWidth,
+        fetchBudget,
+        postBudget,
         components: {
           Metric,
           TotalCard,
@@ -2553,6 +2975,7 @@ window.__ModuleLoader__.load({
           BalanceCard,
           BalanceWallets,
           BalanceSection,
+          BudgetCard,
           PricingBlock,
           Accordion,
           FiltersAccordion,

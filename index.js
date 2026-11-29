@@ -27,6 +27,16 @@ import {
   createUpdateService,
 } from './update.js'
 import { aggregateSessions } from './lib/aggregate.mjs'
+import {
+  budgetNotifications,
+  emptyBudgetPushState,
+  evaluateBudget,
+  markBudgetPushed,
+  normalizeBudgetSettings,
+  pruneBudgetPushState,
+  shouldPushBudget,
+  BUDGET_PUSH_PATH,
+} from './lib/budget.mjs'
 import { createSessionFacts, dshHome } from './lib/session-facts.mjs'
 
 /** Absolute route registered on the browser-authenticated Fetch bridge. */
@@ -1066,6 +1076,147 @@ export async function saveTopUps(entries) {
   }
 }
 
+/* Бюджет: лимиты, расчёт по готовой агрегации и уведомления dsh-notify. */
+
+/** Абсолютный маршрут настроек бюджета и его текущей оценки. */
+export const BUDGET_PATH = '/api/expenses.budget'
+
+/** Файл настроек бюджета: переживает очистку браузера и перезапуск DSH. */
+function budgetFile() {
+  return join(dshHome(), 'dsh-expenses', 'budget.json')
+}
+
+/** Файл состояния дедупликации push-уведомлений: не спамить после перезапуска. */
+function budgetPushStateFile() {
+  return join(dshHome(), 'dsh-expenses', 'budget-push-state.json')
+}
+
+/** Прочитать настройки бюджета; отсутствующий или битый файл — значения по умолчанию. */
+export async function loadBudgetSettings() {
+  try {
+    const parsed = JSON.parse(await readFile(budgetFile(), 'utf8'))
+    return normalizeBudgetSettings(parsed)
+  } catch {
+    return normalizeBudgetSettings(undefined)
+  }
+}
+
+/** Сохранить настройки бюджета; возвращает нормализованный набор. */
+export async function saveBudgetSettings(settings) {
+  const normalized = normalizeBudgetSettings(settings)
+  try {
+    await mkdir(dirname(budgetFile()), { recursive: true })
+    await writeFile(budgetFile(), JSON.stringify(normalized, null, 2) + '\n', 'utf8')
+  } catch {
+    // Настройка остаётся в памяти до перезапуска; панель это переживёт.
+  }
+  return normalized
+}
+
+/** Прочитать состояние дедупликации; битый файл — пустое состояние. */
+export async function loadBudgetPushState() {
+  try {
+    const parsed = JSON.parse(await readFile(budgetPushStateFile(), 'utf8'))
+    return pruneBudgetPushState(parsed)
+  } catch {
+    return emptyBudgetPushState()
+  }
+}
+
+/** Записать состояние дедупликации; ошибка записи не должна ломать расчёт. */
+export async function saveBudgetPushState(state) {
+  try {
+    await mkdir(dirname(budgetPushStateFile()), { recursive: true })
+    await writeFile(budgetPushStateFile(), JSON.stringify(state) + '\n', 'utf8')
+  } catch {
+    // Дедупликация на диске — удобство; в памяти ключи всё равно работают.
+  }
+}
+
+/**
+ * Оценка бюджета по готовому обзору (существующая агрегация).
+ * @param overview - результат readOverview: логические сессии и итоги.
+ * @param settings - настройки бюджета.
+ * @param now - момент расчёта.
+ */
+export function budgetForOverview(overview, settings, now = Date.now()) {
+  const rows = overview !== null && typeof overview === 'object' && Array.isArray(overview.sessions) ? overview.sessions : []
+  const totals = overview !== null && typeof overview === 'object' ? overview.totals : undefined
+  return evaluateBudget({ settings, rows, totals, now })
+}
+
+/**
+ * Отправить одно уведомление в единый канал dsh-notify без HTTP и cookie:
+ * host диспетчеризует запрос в общий Fetch-мост как Peer владельца (browserPeer).
+ * Если канал не смонтирован или ответил ошибкой — тихо, без исключения.
+ * @param connection - сервис `ctx.connection` host-половины.
+ * @param notice - payload маршрута `/api/dsh-notify/push`.
+ */
+export async function sendBudgetPush(connection, notice) {
+  if (connection === null || typeof connection !== 'object') return { ok: false, skipped: 'connection-missing' }
+  if (typeof connection.createSharedFetchHandler !== 'function'
+    || connection.browserPeer === null
+    || connection.browserPeer === undefined) {
+    return { ok: false, skipped: 'connection-missing' }
+  }
+  try {
+    const handler = connection.createSharedFetchHandler('/api')
+    if (handler === null || typeof handler !== 'object' || typeof handler.fetch !== 'function') {
+      return { ok: false, skipped: 'connection-missing' }
+    }
+    const response = await handler.fetch(new Request(`http://dsh.internal${BUDGET_PUSH_PATH}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(notice),
+    }), connection.browserPeer)
+    if (response === null || typeof response !== 'object' || response.ok !== true) {
+      return { ok: false, skipped: 'notify-unavailable', status: Number(response?.status) || 0 }
+    }
+    let data = null
+    try {
+      data = await response.json()
+    } catch {
+      data = null
+    }
+    return { ok: true, data }
+  } catch {
+    // dsh-notify недоступен (не установлен, не смонтирован) — молча.
+    return { ok: false, skipped: 'notify-unavailable' }
+  }
+}
+
+/**
+ * Разослать уведомления о пороге/превышении с дедупликацией.
+ * За один проход уходит не больше одного уведомления: лимит канала — одно в
+ * минуту на источник, а остальные подождут следующего прохода.
+ * @param options.connection - host Connection.
+ * @param options.evaluation - результат evaluateBudget.
+ * @param options.state - состояние дедупликации.
+ * @param options.now - момент расчёта.
+ * @param options.saveState - сохранить новое состояние (async).
+ */
+export async function notifyBudget(options = {}) {
+  const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now()
+  const notices = budgetNotifications(options.evaluation)
+  if (notices.length === 0) return { sent: 0, skipped: 'nothing' }
+  let state = pruneBudgetPushState(options.state, now)
+  const saveState = typeof options.saveState === 'function' ? options.saveState : async () => {}
+  for (const notice of notices) {
+    if (!shouldPushBudget(state, notice.dedupeKey, now)) continue
+    const answer = await sendBudgetPush(options.connection, notice)
+    if (answer.ok !== true) return { sent: 0, skipped: answer.skipped ?? 'notify-unavailable', notice }
+    const data = answer.data
+    if (data !== null && typeof data === 'object' && data.accepted === false && data.deduped !== true) {
+      // Канал придержал уведомление минутным лимитом: не помечаем, повторим позже.
+      return { sent: 0, skipped: 'throttled', notice }
+    }
+    state = markBudgetPushed(state, notice.dedupeKey, now)
+    await saveState(state)
+    return { sent: 1, skipped: '', notice }
+  }
+  return { sent: 0, skipped: 'deduped' }
+}
+
 /** Записать событие в общий журнал плагина. */
 async function appendLog(kind, ok, message) {
   try {
@@ -1088,6 +1239,36 @@ export function apply(ctx) {
   const updater = createUpdateService({ pluginDir: fileURLToPath(new URL('.', import.meta.url)) })
   /** Факты о сессиях (названия, родители, режимы) живут столько же, сколько host-плагин. */
   const facts = createSessionFacts({ home: dshHome() })
+
+  /** Настройки бюджета: файл читается не чаще раза в 5 секунд. */
+  const budgetCache = { at: 0, value: undefined }
+  const connectionService = () => (ctx.get === undefined ? ctx.connection : ctx.get('connection') ?? ctx.connection)
+  const currentBudgetSettings = async () => {
+    if (budgetCache.value !== undefined && Date.now() - budgetCache.at < 5000) return budgetCache.value
+    budgetCache.value = await loadBudgetSettings()
+    budgetCache.at = Date.now()
+    return budgetCache.value
+  }
+  /**
+   * Пересчитать бюджет по готовому обзору и тихо разослать уведомления.
+   * Дубли давит dedupeKey (период + уровень + окно), а не память страницы.
+   * Один проход рассылки за раз: два параллельных обзора не шлют одно и то же.
+   */
+  let budgetPushInFlight = null
+  const pushBudgetOnce = (evaluation) => {
+    if (budgetPushInFlight !== null) return budgetPushInFlight
+    budgetPushInFlight = loadBudgetPushState()
+      .then(state => notifyBudget({ connection: connectionService(), evaluation, state, saveState: saveBudgetPushState }))
+      .catch(() => null)
+      .finally(() => { budgetPushInFlight = null })
+    return budgetPushInFlight
+  }
+  const evaluateAndNotifyBudget = async (overview) => {
+    const settings = await currentBudgetSettings()
+    const evaluation = budgetForOverview(overview, settings)
+    void pushBudgetOnce(evaluation)
+    return evaluation
+  }
 
   /** The composed web-fetch service, when this profile mounts one, as a pricing fallback. */
   const webFetchText = async (url) => {
@@ -1140,8 +1321,11 @@ export function apply(ctx) {
         if (fresh) facts.invalidate()
         const pricing = await waitForPricing(currentPricing(fresh), pricingCache)
         const overview = await readOverview(ctx, { fresh, cache, pricing: pricing.models ?? null, facts })
+        // Бюджет считается по уже готовой агрегации; уведомления уходят тихо.
+        const budget = await evaluateAndNotifyBudget(overview)
         return jsonResponse({
           ...overview,
+          budget,
           pricing: {
             status: pricing.models === undefined ? 'failed' : 'ready',
             ...(pricing.models === undefined ? {} : { models: pricing.models }),
@@ -1260,6 +1444,38 @@ export function apply(ctx) {
       }
     },
   }), 'expenses: topups merge route')
+  // Настройки бюджета и его текущая оценка: GET читает, POST сохраняет и
+  // сразу пересчитывает по кэшу обзора, отправляя уведомления с dedupeKey.
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: BUDGET_PATH,
+    methods: ['GET', 'POST'],
+    requestBody: 'buffered',
+    fetch: async (request) => {
+      try {
+        let settings = await currentBudgetSettings()
+        if (request.method === 'POST') {
+          let payload = {}
+          try {
+            payload = (await request.json()) ?? {}
+          } catch {
+            payload = {}
+          }
+          if (payload.settings === undefined || payload.settings === null) {
+            return jsonResponse({ ok: false, error: 'settings required' }, 400)
+          }
+          settings = await saveBudgetSettings(payload.settings)
+          budgetCache.value = settings
+          budgetCache.at = Date.now()
+          void appendLog('budget', true, `лимиты: день ${settings.limits.day}, неделя ${settings.limits.week}, месяц ${settings.limits.month}`)
+        }
+        const overview = await readOverview(ctx, { cache, facts, pricing: pricingCache.value?.models ?? null })
+        const evaluation = await evaluateAndNotifyBudget(overview)
+        return jsonResponse({ ok: true, settings: evaluation.settings, evaluation })
+      } catch (error) {
+        return jsonResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500)
+      }
+    },
+  }), 'expenses: budget route')
   ctx.effect(() => ctx.connection.fetch.register({
     path: UPDATE_STATUS_PATH,
     methods: ['GET'],

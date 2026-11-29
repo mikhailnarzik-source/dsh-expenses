@@ -1,6 +1,6 @@
 {
   "name": "dsh-expenses",
-  "version": "0.4.22",
+  "version": "0.4.23",
   "private": true,
   "description": "Russian-language Expenses panel: account balance in USD/CNY, token usage, model requests, tool calls and estimated cost for every Session.",
   "type": "module",
@@ -36,6 +36,16 @@
             "rubPerUsd",
             "rubPerCny",
             "cnyPerUsd"
+          ]
+        },
+        {
+          "kind": "file",
+          "file": "dsh-expenses/budget.json",
+          "keys": [
+            "version",
+            "enabled",
+            "limits",
+            "threshold"
           ]
         }
       ]
