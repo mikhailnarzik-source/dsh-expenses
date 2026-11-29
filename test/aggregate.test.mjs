@@ -15,18 +15,24 @@ import { zstdCompressSync } from 'node:zlib'
 import vm from 'node:vm'
 import {
   MAX_LINEAGE_DEPTH,
+  TITLE_SOURCE_DERIVED,
   aggregateSessions,
   bestInstance,
   bestTitle,
   copyKeyOf,
+  deletionOfRecord,
+  deriveSubagentTitle,
+  isPromptTitle,
   lineageKeyOf,
   normalizeTitle,
   pluralRu,
 } from '../lib/aggregate.mjs'
 import {
   createSessionFacts,
+  deletionOfTombstone,
   normalizeSessionId,
   parseSessionModes,
+  parseTombstones,
   sessionModeOf,
   titleOfLogBytes,
 } from '../lib/session-facts.mjs'
@@ -451,6 +457,217 @@ test('host: readOverview сводит живое и архивное, пишет
     assert.equal(saved.sessions['session-root'].title, 'Корень')
     assert.equal(saved.sessions['session-sub'].parentSession, 'session-root')
     assert.equal(saved.sessions['session-dead'].archived, undefined, 'флаг «удалена» не закрепляется в архиве')
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('факты: tombstones.json — причины, автор, made-local и restored', () => {
+  const parsed = parseTombstones(JSON.stringify({
+    version: 2,
+    sessions: {
+      'session-a': { at: '2026-11-20T05:47:05.197Z', device: 'device-1', reason: 'manual', by: 'owner' },
+      'session-b': { at: '2026-11-21T10:00:00.000Z', device: 'device-1', reason: 'made-local', by: 'sync' },
+      'session-c': { at: '2026-11-22T10:00:00.000Z', device: 'device-1', reason: 'restored', by: 'owner' },
+      'session-d': { at: '2026-11-23T10:00:00.000Z', device: 'device-1' },
+      'session-e': { at: '2026-11-24T10:00:00.000Z', reason: 'unknown-reason', by: 'someone' },
+    },
+  }))
+  assert.deepEqual(Object.keys(parsed.sessions).sort(), ['session-a', 'session-b', 'session-d', 'session-e'])
+  assert.equal(parsed.sessions['session-d'].reason, 'manual', 'старая метка без reason читается как manual')
+  assert.equal(parsed.sessions['session-d'].by, 'owner')
+  assert.equal(parsed.sessions['session-e'].reason, 'manual', 'неизвестная причина не теряет запись')
+  assert.equal(parsed.sessions['session-e'].by, 'owner')
+  assert.deepEqual(deletionOfTombstone(parsed.sessions['session-a']), {
+    deleted: true,
+    deletedAt: '2026-11-20T05:47:05.197Z',
+    deletedBy: 'owner',
+    deleteReason: 'manual',
+  })
+  assert.equal(deletionOfTombstone(parsed.sessions['session-b']).deleteReason, 'made-local')
+  assert.equal(deletionOfTombstone(parsed.sessions['session-b']).deletedBy, 'sync')
+  assert.equal(deletionOfTombstone(parsed.sessions['session-c']), null, 'restored — удаление отменено')
+  assert.equal(deletionOfTombstone(null), null)
+  assert.deepEqual(deletionOfRecord({ deleted: true, deletedAt: 'x', deletedBy: 'sync', deleteReason: 'children' }, null), {
+    deleted: true,
+    deletedAt: 'x',
+    deletedBy: 'sync',
+    deleteReason: 'children',
+  })
+  assert.deepEqual(parseTombstones('{битый').sessions, {})
+  assert.deepEqual(parseTombstones('').sessions, {})
+})
+
+test('агрегация: удалённая сессия остаётся строкой с пометкой и в итогах', () => {
+  const deletedAt = '2026-11-20T05:47:05.197Z'
+  const records = [
+    titled('alive', 'Живая', { costUsd: 2 }),
+    titled('dead', 'Удалённая', {
+      costUsd: 3,
+      archived: true,
+      deleted: true,
+      deletedAt,
+      deletedBy: 'owner',
+      deleteReason: 'manual',
+    }),
+    titled('dead-sub', 'Удалённый субагент', {
+      parentSession: 'dead',
+      costUsd: 1,
+      archived: true,
+      deleted: true,
+      deletedAt,
+      deletedBy: 'sync',
+      deleteReason: 'children',
+    }),
+  ]
+  const result = aggregateSessions(records, { liveIds: new Set(['alive']) })
+  const sessions = byId(result)
+  assert.equal(sessions.get('dead').deleted, true, 'запись не удаляется, а помечается')
+  assert.equal(sessions.get('dead').deletedAt, deletedAt)
+  assert.equal(sessions.get('dead').deletedBy, 'owner')
+  assert.equal(sessions.get('dead').deleteReason, 'manual')
+  assert.equal(sessions.get('dead').costUsd, 4, 'стоимость удалённой с субагентом остаётся')
+  assert.equal(sessions.get('dead-sub'), undefined, 'субагент — в разбивке родителя')
+  assert.equal(sessions.get('dead').subagents[0].deleted, true)
+  assert.equal(sessions.get('dead').subagents[0].deleteReason, 'children')
+  assert.equal(result.diagnostics.deleted, 1)
+  assert.equal(sessions.get('alive').deleted, undefined, 'живая строка не помечена')
+
+  // Метка из tombstones.json (meta) работает и без полей в записи архива.
+  const meta = new Map([['meta-dead', { deleted: true, deletedAt, deletedBy: 'sync', deleteReason: 'duplicate' }]])
+  const fromMeta = aggregateSessions([titled('meta-dead', 'Из метки', { costUsd: 1 })], { meta })
+  assert.equal(fromMeta.sessions[0].deleted, true)
+  assert.equal(fromMeta.sessions[0].deletedAt, deletedAt)
+  assert.equal(fromMeta.sessions[0].deletedBy, 'sync')
+  assert.equal(fromMeta.sessions[0].deleteReason, 'duplicate')
+})
+
+test('агрегация: производные имена субагентов — «родитель · задача N» и «субагент N · дата»', () => {
+  const base = 1_795_000_000_000
+  const prompt = 'Ты работаешь в E:\\DeepSeek Harness'
+  const result = aggregateSessions([
+    titled('root', 'Синхронизация сессий', { costUsd: 1 }),
+    row('sub-a', { title: prompt, titleSource: 'first-message', parentSession: 'root', createdAt: base + 1, costUsd: 1 }),
+    row('sub-b', { title: '', titleSource: 'none', parentSession: 'root', createdAt: base + 2, costUsd: 1 }),
+  ])
+  const session = result.sessions[0]
+  assert.deepEqual(session.subagents.map(entry => entry.title), [
+    'Синхронизация сессий · задача 1',
+    'Синхронизация сессий · задача 2',
+  ])
+  for (const entry of session.subagents) assert.equal(entry.titleSource, TITLE_SOURCE_DERIVED)
+  assert.equal(result.diagnostics.titles.derived, 2)
+
+  // Родителя нет: «субагент N · дата».
+  const date = new Date(base).toISOString().slice(0, 10)
+  const lost = aggregateSessions([
+    row('lost', {
+      title: 'Ты — профессионал',
+      titleSource: 'session/title',
+      parentSession: 'parent-missing',
+      createdAt: base,
+      costUsd: 1,
+    }),
+  ])
+  assert.equal(lost.sessions[0].subagents[0].title, `субагент 1 · ${date}`)
+  assert.equal(lost.sessions[0].subagents[0].titleSource, TITLE_SOURCE_DERIVED)
+
+  // Настоящее session/title не перетирается.
+  const real = aggregateSessions([
+    titled('root-2', 'Корень', { costUsd: 1 }),
+    titled('real-sub', 'Разбор Pyrus', { parentSession: 'root-2', costUsd: 1 }),
+  ])
+  assert.equal(real.sessions[0].subagents[0].title, 'Разбор Pyrus')
+  assert.equal(real.sessions[0].subagents[0].titleSource, 'session/title')
+
+  // Ни одна строка не начинается с системного промта.
+  const titles = [
+    session.title,
+    ...session.subagents.map(entry => entry.title),
+    lost.sessions[0].title,
+    ...lost.sessions[0].subagents.map(entry => entry.title),
+  ]
+  assert.equal(titles.some(title => title.startsWith('Ты работаешь в') || title.startsWith('Ты —')), false)
+  // Корень с промтом вместо имени — «Без названия», а не строка промта.
+  const promptRoot = aggregateSessions([titled('prompt-root', prompt)])
+  assert.equal(promptRoot.sessions[0].title, '')
+  assert.equal(promptRoot.sessions[0].titleSource, 'none')
+
+  assert.equal(isPromptTitle(prompt), true)
+  assert.equal(isPromptTitle('Ты — профессионал'), true)
+  assert.equal(isPromptTitle('Обычное название'), false)
+  assert.equal(deriveSubagentTitle({ parentTitle: '', ordinal: 1, record: { createdAt: base } }).title, `субагент 1 · ${date}`)
+})
+
+test('host: tombstones.json помечает запись, итоги включают удалённые, слияние сохраняет', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-expenses-tombstones-'))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    await mkdir(join(home, 'dsh-expenses'), { recursive: true })
+    await mkdir(join(home, 'dsh-sync', 'repo'), { recursive: true })
+    const archivePath = join(home, 'dsh-expenses', 'sessions.json')
+    await writeFile(archivePath, JSON.stringify({
+      version: 1,
+      sessions: {
+        'session-dead': row('session-dead', { title: 'Удалённая', titleSource: 'session/title', costUsd: 4, archived: true }),
+        'session-local': row('session-local', { title: 'Локальная удалённая', titleSource: 'session/title', costUsd: 1, archived: true }),
+        'session-kept': row('session-kept', { title: 'Живая', titleSource: 'session/title', costUsd: 2 }),
+      },
+    }))
+    const at = '2026-11-20T05:47:05.197Z'
+    await writeFile(join(home, 'dsh-sync', 'repo', 'tombstones.json'), JSON.stringify({
+      version: 2,
+      sessions: {
+        'session-dead': { at, device: 'device-1', reason: 'manual', by: 'owner' },
+        'session-local': { at, device: 'device-2', reason: 'made-local', by: 'sync' },
+        'session-kept': { at, device: 'device-1', reason: 'restored', by: 'owner' },
+      },
+    }))
+    const sessionQuery = {
+      async listSessions() { return [] },
+      async readTitleSnapshots() { return [] },
+      async readSession() { return { events: [], inheritedEventCount: 0 } },
+    }
+    // Свежий экземпляр модуля: у общего уже сработал троттлинг записи архива.
+    const fresh = await import(`${new URL('../index.js', import.meta.url).href}?tombstones=${Date.now()}`)
+    const overview = await fresh.readOverview({ get: () => sessionQuery }, { pricing: [], cache: new Map() })
+    const sessions = byId(overview)
+    assert.equal(sessions.size, 3, 'удалённые остаются строками, как и живые')
+
+    const dead = sessions.get('session-dead')
+    assert.equal(dead.deleted, true)
+    assert.equal(dead.deletedAt, at)
+    assert.equal(dead.deletedBy, 'owner')
+    assert.equal(dead.deleteReason, 'manual')
+    assert.equal(dead.costUsd, 4, 'стоимость удалённой учтена')
+
+    const local = sessions.get('session-local')
+    assert.equal(local.deleted, true)
+    assert.equal(local.deletedBy, 'sync')
+    assert.equal(local.deleteReason, 'made-local')
+    assert.equal(local.local, true, 'made-local — ещё и локальный режим')
+
+    assert.equal(sessions.get('session-kept').deleted, undefined, 'restored не считается удалением')
+
+    // Итоги включают удалённые, а строка «в том числе удалённые» считает их вклад.
+    assert.equal(overview.totals.all.costUsd, 7)
+    assert.deepEqual(overview.totals.deleted, { count: 2, costUsd: 5 })
+    assert.equal(overview.diagnostics.deleted, 2)
+
+    // Слияние архива: записи не удалены, поля deleted* сохранены.
+    const saved = JSON.parse(await readFile(archivePath, 'utf8'))
+    assert.equal(saved.sessions['session-dead'].deleted, true)
+    assert.equal(saved.sessions['session-dead'].deletedAt, at)
+    assert.equal(saved.sessions['session-dead'].deletedBy, 'owner')
+    assert.equal(saved.sessions['session-dead'].deleteReason, 'manual')
+    assert.equal(saved.sessions['session-local'].deleted, true)
+    assert.equal(saved.sessions['session-local'].local, true)
+    assert.equal(saved.sessions['session-kept'].deleted, undefined)
+    assert.equal(saved.sessions['session-dead'].archived, undefined, 'флаг «удалена» не закрепляется вместо метки')
+    assert.equal(Object.keys(saved.sessions).length, 3, 'слияние не удаляет записи')
   } finally {
     if (previousHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previousHome

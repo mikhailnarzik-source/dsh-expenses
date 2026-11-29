@@ -28,7 +28,7 @@ window.__ModuleLoader__.load({
     /** Единый канал уведомлений: чужая плашка вместо собственного тоста. */
     const NOTIFY_PUSH_ROUTE = '/api/dsh-notify/push'
     /** Build identity reported to the platform on balance requests. */
-    const CLIENT_VERSION = '0.4.18'
+    const CLIENT_VERSION = '0.4.19'
     const CURRENCY_KEY = 'dsh-expenses:currency'
     const CURRENCIES = ['₽', '$', '¥']
     /** Currency symbol ↔ ISO code, the vocabulary the rate line and the price conversion use. */
@@ -68,6 +68,7 @@ window.__ModuleLoader__.load({
     /** The neutral filter state: no narrows, the whole history, every mode. */
     const DEFAULT_FILTERS = Object.freeze({
       onlyToday: false,
+      onlyDeleted: false,
       mode: 'all',
       period: 'all',
       dateFrom: '',
@@ -103,6 +104,13 @@ window.__ModuleLoader__.load({
       loadFailed: 'Не удалось загрузить данные.',
       retry: 'Повторить',
       subagent: 'субагент', archived: 'удалена', archivedHint: 'Удалённые сессии остаются в истории: их стоимость входит в итоги.',
+      deleted: 'удалена', deletedHint: 'Запись сессии удалена, но её расходы остаются в истории и входят в итоги.',
+      deleteReasonUnknown: 'причина не указана',
+      reasonManual: 'вручную', reasonChildren: 'вместе с родителем', reasonDuplicate: 'копия уже была в зеркале',
+      reasonMadeLocal: 'переведена в локальные', reasonSuperseded: 'заменена новой копией',
+      reasonPrune: 'автоочистка', reasonExpired: 'истёк карантин', reasonReplaced: 'заменена новой копией',
+      deletedByOwner: 'владелец', deletedBySync: 'синхронизация', deletedAtPrefix: 'удалено',
+      deletedTotal: 'в том числе удалённые', deletedCount: 'удалённых',
       local: 'локальная', localHint: 'Локальная сессия: не синхронизируется, но расходы учитываются.',
       subagentCount: 'субагентов', copiesHint: 'Копии одной сессии не складываются: показан экземпляр с максимальной стоимостью.',
       showBreakdown: 'Показать разбивку по субагентам', breakdown: 'Субагенты',
@@ -157,6 +165,7 @@ window.__ModuleLoader__.load({
       search: 'Поиск по названию или модели',
       searchClear: 'Сбросить поиск',
       onlyToday: 'Только сегодня',
+      onlyDeleted: 'Только удалённые',
       period: 'Период',
       periodAll: 'Всё время',
       periodToday: 'Сегодня',
@@ -351,6 +360,7 @@ window.__ModuleLoader__.load({
 .dsh-exp-badge{flex:none;padding:0 7px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 13%,var(--dsw-alias-bg-layer-1));color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 75%,var(--dsw-alias-label-primary));font-size:11px;line-height:18px;white-space:nowrap}
 .dsh-exp-badge-local{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,var(--dsw-alias-bg-layer-1));color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 78%,var(--dsw-alias-label-primary))}
 .dsh-exp-badge-copies{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 9%,var(--dsw-alias-bg-layer-1));color:var(--dsw-alias-label-secondary)}
+.dsh-exp-badge-deleted{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 13%,var(--dsw-alias-bg-layer-1));color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 82%,var(--dsw-alias-label-primary))}
 .dsh-exp-badge-button{border:0;font:inherit;font-size:11px;line-height:18px;cursor:pointer}
 .dsh-exp-badge-button:hover{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 16%,var(--dsw-alias-bg-layer-1))}
 .dsh-exp-session-cell{display:flex;flex-direction:column;gap:2px;min-width:0}
@@ -382,6 +392,8 @@ window.__ModuleLoader__.load({
 .dsh-exp-chip.is-ok{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,transparent);color:var(--dsw-alias-state-success-primary)}
 .dsh-exp-chip.is-warn{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 14%,transparent);color:var(--dsw-alias-state-warn-primary)}
 .dsh-exp-chip.is-bad{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 12%,transparent);color:var(--dsw-alias-state-error-primary)}
+.dsh-exp-chip.is-deleted{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 45%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary)}
+.dsh-exp-deleted-note{margin:auto 0 0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;overflow-wrap:anywhere}
 /* Карточка «Обслуживание»: строка обновлений внутри панели, без плашек поверх экрана. */
 .dsh-exp-service{display:flex;flex-direction:column;gap:12px;box-sizing:border-box;min-width:0;padding:16px;border:1px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-layer-1)}
 .dsh-exp-service-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-width:0}
@@ -473,6 +485,63 @@ window.__ModuleLoader__.load({
         maximumFractionDigits: digits,
       }).format(value)
       return `${text} ${symbol}`
+    }
+
+    /** Причины удаления из tombstones.json → ключи словаря панели. */
+    const DELETE_REASON_KEYS = Object.freeze({
+      manual: 'reasonManual',
+      children: 'reasonChildren',
+      duplicate: 'reasonDuplicate',
+      'made-local': 'reasonMadeLocal',
+      superseded: 'reasonSuperseded',
+      prune: 'reasonPrune',
+      expired: 'reasonExpired',
+      replaced: 'reasonReplaced',
+    })
+
+    /** Поля удаления строки; `null` — запись не помечена удалённой. */
+    function deletionOf(row) {
+      if (row === null || typeof row !== 'object' || row.deleted !== true) return null
+      const raw = row.deletedAt
+      const ms = typeof raw === 'number' ? raw : (typeof raw === 'string' ? Date.parse(raw) : Number.NaN)
+      return {
+        at: Number.isFinite(ms) ? ms : null,
+        by: row.deletedBy === 'sync' ? 'sync' : (row.deletedBy === 'owner' ? 'owner' : ''),
+        reason: typeof row.deleteReason === 'string' ? row.deleteReason : '',
+      }
+    }
+
+    /** Подпись причины удаления; неизвестную причину не выдумываем. */
+    function deletionReasonText(reason, t) {
+      const key = DELETE_REASON_KEYS[reason]
+      return key === undefined ? t('deleteReasonUnknown') : t(key)
+    }
+
+    /** Подсказка к бейджу: «удалено 20.11.2026 · владелец · вручную». */
+    function deletionHint(row, t) {
+      const deletion = deletionOf(row)
+      if (deletion === null) return ''
+      const parts = []
+      if (deletion.at !== null) parts.push(`${t('deletedAtPrefix')} ${dateFormat.format(new Date(deletion.at))}`)
+      else parts.push(t('deletedAtPrefix'))
+      if (deletion.by === 'sync') parts.push(t('deletedBySync'))
+      else if (deletion.by === 'owner') parts.push(t('deletedByOwner'))
+      if (deletion.reason !== '') parts.push(deletionReasonText(deletion.reason, t))
+      return parts.join(' · ')
+    }
+
+    /** Строка «в том числе удалённые: N · сумма»; '' — удалённых нет. */
+    function deletedTotalText(deleted, cost, symbol, t) {
+      const count = Number(deleted?.count) || 0
+      if (count <= 0) return ''
+      const money = cost === null || cost === undefined ? '—' : formatMoney(cost, symbol)
+      return `${t('deletedTotal')}: ${formatTokens(count)} · ${money}`
+    }
+
+    /** Подпись счётчика удалённых в шапке и в строке «показано»; '' — их нет. */
+    function deletedCounterText(count, t) {
+      const number = Math.max(0, Math.trunc(Number(count) || 0))
+      return number === 0 ? '' : `${t('deletedCount')}: ${formatTokens(number)}`
     }
 
     /** Convert a USD figure (cost or per-million price) into the display currency. */
@@ -935,6 +1004,7 @@ window.__ModuleLoader__.load({
       const next = { ...DEFAULT_FILTERS }
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return next
       next.onlyToday = parsed.onlyToday === true
+      next.onlyDeleted = parsed.onlyDeleted === true
       if (MODES.includes(parsed.mode)) next.mode = parsed.mode
       if (PERIODS.includes(parsed.period)) next.period = parsed.period
       for (const key of ['dateFrom', 'dateTo']) {
@@ -1028,13 +1098,16 @@ window.__ModuleLoader__.load({
       const records = Number(diagnostics.archiveRecords) || 0
       const sessions = Number(diagnostics.sessions) || 0
       const local = Number(diagnostics.local) || 0
+      const deleted = Number(diagnostics.deleted) || 0
       const shownCount = Number(shown) || 0
-      return [
+      const parts = [
         `${t('archiveRecords')}: ${formatTokens(records)}`,
         `${t('logicalSessions')}: ${formatTokens(sessions)}`,
         `${t('shownShort')}: ${formatTokens(shownCount)}`,
         `${t('localShort')}: ${formatTokens(local)}`,
-      ].join(' · ')
+      ]
+      if (deleted > 0) parts.push(`${t('deletedCount')}: ${formatTokens(deleted)}`)
+      return parts.join(' · ')
     }
 
     /** Подпись раскрытия субагентов: «субагентов: 5». */
@@ -1073,6 +1146,7 @@ window.__ModuleLoader__.load({
         if (active.mode === 'local' && row.local !== true) return false
         if (active.mode === 'cloud' && row.local === true) return false
         if (active.onlyToday === true && !activeToday(row)) return false
+        if (active.onlyDeleted === true && row.deleted !== true) return false
         const created = Number(row.createdAt) || 0
         if (range !== null && (created < range.from || created > range.to)) return false
         if (needle !== '' && !searchText(row).includes(needle)) return false
@@ -1173,6 +1247,7 @@ window.__ModuleLoader__.load({
       const state = filters !== null && typeof filters === 'object' ? filters : DEFAULT_FILTERS
       let count = 0
       if (state.onlyToday === true) count += 1
+      if (state.onlyDeleted === true) count += 1
       if (state.mode !== 'all') count += 1
       if (state.period !== 'all') count += 1
       if (state.period === 'custom') {
@@ -1322,6 +1397,7 @@ window.__ModuleLoader__.load({
       const totals = props.totals
       const cost = props.cost
       const inputTotal = (Number(totals.input) || 0) + (Number(totals.cacheHit) || 0)
+      const deletedLine = deletedTotalText(props.deleted, props.deletedCost, props.symbol, props.t)
       return h('section', { className: 'dsh-exp-card' },
         h('div', { className: 'dsh-exp-card-head' },
           h('span', { className: 'dsh-exp-card-title' }, props.title),
@@ -1336,7 +1412,10 @@ window.__ModuleLoader__.load({
           }),
           h(Metric, { label: props.t('output'), value: formatTokens(totals.output) }),
           h(Metric, { label: props.t('requests'), value: formatTokens(totals.requests) }),
-          h(Metric, { label: props.t('toolCalls'), value: formatTokens(totals.toolCalls) })))
+          h(Metric, { label: props.t('toolCalls'), value: formatTokens(totals.toolCalls) })),
+        deletedLine === ''
+          ? null
+          : h('p', { className: 'dsh-exp-card-note dsh-exp-deleted-note', title: props.t('deletedHint') }, deletedLine))
     }
 
     /** Одна строка логической сессии: название, бейджи, итог и (по желанию) разбивка. */
@@ -1359,13 +1438,16 @@ window.__ModuleLoader__.load({
       const firstMessage = typeof row.firstMessage === 'string' ? row.firstMessage : ''
       const expanded = props.breakdownExpanded === true
       const toDisplayCost = typeof props.costOf === 'function' ? props.costOf : (value) => value
+      // Удалённая запись: бейдж «удалена» и подсказка «когда · кем · почему».
+      const deletion = deletionOf(row)
+      const deletionHintText = deletion === null ? '' : deletionHint(row, t)
       const rowTitle = unavailable
         ? t('unavailable')
         : [
             title !== t('untitled') ? title : (firstMessage === '' ? t('untitled') : `${t('firstMessageHint')}: ${firstMessage}`),
             modelText,
             local ? t('localHint') : '',
-            row.archived === true ? t('archivedHint') : '',
+            deletion !== null ? deletionHintText : (row.archived === true ? t('archivedHint') : ''),
             subagentCount > 0 ? subagentBadgeText(subagentCount, t) : '',
             copies > 0 ? copiesBadgeText(copies) : '',
           ].filter(part => part !== '').join(' · ')
@@ -1373,6 +1455,8 @@ window.__ModuleLoader__.load({
       /** Одна строка разбивки: субагент с отступом по уровню, стоимостью и бейджами. */
       const breakdownLine = (entry, index) => {
         const display = entry.costUsd === null || entry.costUsd === undefined ? null : toDisplayCost(entry.costUsd)
+        const entryDeletion = deletionOf(entry)
+        const entryHint = entryDeletion === null ? '' : deletionHint(entry, t)
         return h('div', {
           key: `${entry.id ?? index}:${index}`,
           className: 'dsh-exp-breakdown-row',
@@ -1380,6 +1464,7 @@ window.__ModuleLoader__.load({
         },
           h('span', { className: 'dsh-exp-breakdown-title', title: entry.title || entry.firstMessage || t('untitled') }, entry.title || t('untitled')),
           entry.local === true ? h('span', { className: 'dsh-exp-badge dsh-exp-badge-local', title: t('localHint') }, t('local')) : null,
+          entryDeletion !== null ? h('span', { className: 'dsh-exp-badge dsh-exp-badge-deleted', title: entryHint }, t('deleted')) : null,
           Number(entry.copies) > 0 ? h('span', { className: 'dsh-exp-badge dsh-exp-badge-copies' }, copiesBadgeText(entry.copies)) : null,
           Number(entry.subagents) > 0 ? h('span', { className: 'dsh-exp-badge' }, subagentBadgeText(entry.subagents, t)) : null,
           h('span', { className: 'dsh-exp-breakdown-cost' }, display === null ? dash : formatMoney(display, symbol)))
@@ -1391,7 +1476,11 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dsh-exp-session-title' }, title),
               copies > 0 ? h('span', { className: 'dsh-exp-badge dsh-exp-badge-copies', title: t('copiesHint') }, copiesBadgeText(copies)) : null,
               local ? h('span', { className: 'dsh-exp-badge dsh-exp-badge-local', title: t('localHint') }, t('local')) : null,
-              row.archived === true ? h('span', { className: 'dsh-exp-badge', title: t('archivedHint') }, t('archived')) : null,
+              deletion !== null
+                ? h('span', { className: 'dsh-exp-badge dsh-exp-badge-deleted', title: deletionHintText }, t('deleted'))
+                : row.archived === true
+                  ? h('span', { className: 'dsh-exp-badge', title: t('archivedHint') }, t('archived'))
+                  : null,
               subagentCount > 0
                 ? h('button', {
                     type: 'button',
@@ -1877,9 +1966,18 @@ window.__ModuleLoader__.load({
         ? {
             today: { input: 0, cacheHit: 0, output: 0, requests: 0, toolCalls: 0, costUsd: null },
             all: { input: 0, cacheHit: 0, output: 0, requests: 0, toolCalls: 0, costUsd: null },
+            deleted: { count: 0, costUsd: null },
           }
         : data.totals
       const rows = data === null ? [] : data.sessions
+      // Счётчик удалённых — в шапке: записи видны с бейджем, но их число важно.
+      const deletedTotals = totals !== null && totals !== undefined && totals.deleted !== null && typeof totals.deleted === 'object'
+        ? totals.deleted
+        : null
+      const deletedCount = deletedTotals === null
+        ? rows.filter(row => row !== null && typeof row === 'object' && row.deleted === true).length
+        : Number(deletedTotals.count) || 0
+      const deletedCost = deletedTotals === null ? null : toDisplay(deletedTotals.costUsd)
 
       // The history filters and paging work on the rows the client has already loaded.
       const filteredRows = filterSessions(rows, filters, { query, costOf: (row) => toDisplay(row.costUsd) })
@@ -2074,6 +2172,13 @@ window.__ModuleLoader__.load({
                   : snapshot.status === 'error'
                     ? t('statusError')
                     : t('statusLoading')),
+                deletedCount > 0
+                  ? h('span', {
+                      className: 'dsh-exp-chip is-deleted',
+                      role: 'status',
+                      title: t('deletedHint'),
+                    }, deletedCounterText(deletedCount, t))
+                  : null,
                 update.data !== null && update.data !== undefined && typeof update.data.installedVersion === 'string' && update.data.installedVersion !== ''
                   ? h('span', { className: 'dsh-exp-version' }, `${t('version')} ${update.data.installedVersion}`)
                   : null,
@@ -2102,7 +2207,15 @@ window.__ModuleLoader__.load({
             }),
             h('div', { className: 'dsh-exp-cards' },
               h(TotalCard, { title: t('today'), totals: totals.today, cost: toDisplay(totals.today.costUsd), symbol: displaySymbol, t }),
-              h(TotalCard, { title: t('allTime'), totals: totals.all, cost: toDisplay(totals.all.costUsd), symbol: displaySymbol, t })),
+              h(TotalCard, {
+                title: t('allTime'),
+                totals: totals.all,
+                cost: toDisplay(totals.all.costUsd),
+                deleted: totals.deleted,
+                deletedCost,
+                symbol: displaySymbol,
+                t,
+              })),
             h(Accordion, {
               id: 'dsh-exp-more',
               storageKey: MORE_OPEN_KEY,
@@ -2168,6 +2281,13 @@ window.__ModuleLoader__.load({
                     h('label', { className: 'dsh-exp-toggle' },
                       h('input', {
                         type: 'checkbox',
+                        checked: filters.onlyDeleted === true,
+                        onChange: event => setFilter('onlyDeleted', event.target.checked),
+                      }),
+                      t('onlyDeleted')),
+                    h('label', { className: 'dsh-exp-toggle' },
+                      h('input', {
+                        type: 'checkbox',
                         checked: showBreakdown,
                         onChange: event => setShowBreakdown(event.target.checked),
                       }),
@@ -2176,7 +2296,8 @@ window.__ModuleLoader__.load({
                       `${t('shown')} `,
                       h('b', null, formatTokens(filteredRows.length)),
                       ` ${t('of')} ${formatTokens(rows.length)}`,
-                      shownCost === null ? null : ` · ${t('shownCost')}: ${formatMoney(shownCost, displaySymbol)}`))
+                      shownCost === null ? null : ` · ${t('shownCost')}: ${formatMoney(shownCost, displaySymbol)}`,
+                      deletedCount > 0 ? ` · ${deletedCounterText(deletedCount, t)}` : null))
                 : null,
               rows.length > 0
                 ? h(FiltersAccordion, {
@@ -2344,6 +2465,12 @@ window.__ModuleLoader__.load({
         diagnosticsText,
         subagentBadgeText,
         copiesBadgeText,
+        deletionOf,
+        deletionHint,
+        deletionReasonText,
+        deletedTotalText,
+        deletedCounterText,
+        DELETE_REASON_KEYS,
         periodRange,
         parseFilterNumber,
         parseDateInput,

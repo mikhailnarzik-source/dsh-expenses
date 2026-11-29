@@ -494,9 +494,13 @@ export async function readOverview(ctx, options = {}) {
     return {
       generatedAt: Date.now(),
       todayStart: startOfToday(),
-      totals: { today: { input: 0, cacheHit: 0, output: 0, requests: 0, toolCalls: 0, costUsd: null }, all: { input: 0, cacheHit: 0, output: 0, requests: 0, toolCalls: 0, costUsd: null } },
+      totals: {
+        today: { input: 0, cacheHit: 0, output: 0, requests: 0, toolCalls: 0, costUsd: null },
+        all: { input: 0, cacheHit: 0, output: 0, requests: 0, toolCalls: 0, costUsd: null },
+        deleted: { count: 0, costUsd: null },
+      },
       sessions: [],
-      diagnostics: { records: 0, archiveRecords: 0, sessions: 0, local: 0, cloud: 0, subagents: 0, copies: 0, titles: { sessionTitle: 0, firstMessage: 0, none: 0 } },
+      diagnostics: { records: 0, archiveRecords: 0, sessions: 0, local: 0, cloud: 0, deleted: 0, subagents: 0, copies: 0, titles: { sessionTitle: 0, firstMessage: 0, none: 0, derived: 0 } },
       error: 'Session query is not available in this composition.',
     }
   }
@@ -601,6 +605,8 @@ export async function readOverview(ctx, options = {}) {
 
   // Архив обновляем уже обогащёнными записями: удалённая сессия сохранит
   // настоящее название и связь с родителем, даже когда файлов на диске нет.
+  // Метки удаления (`deleted*`) только добавляются и никогда не стираются:
+  // слияние не должно «воскрешать» удалённую сессию в истории.
   let archiveChanged = false
   const archiveRow = (row, id) => {
     const info = meta.get(id)
@@ -617,6 +623,16 @@ export async function readOverview(ctx, options = {}) {
       if (info.parentSession !== '' && snapshot.parentSession !== info.parentSession) snapshot.parentSession = info.parentSession
       if (typeof info.lineageRoot === 'string' && info.lineageRoot !== '' && snapshot.lineageRoot !== info.lineageRoot) snapshot.lineageRoot = info.lineageRoot
       if (snapshot.local !== info.local) snapshot.local = info.local
+      // Метка удаления из tombstones.json: запись остаётся, поля только проставляются.
+      const deleted = info.deleted === true || snapshot.deleted === true
+      if (deleted) {
+        snapshot.deleted = true
+        if (info.deletedAt !== undefined && snapshot.deletedAt !== info.deletedAt) snapshot.deletedAt = info.deletedAt
+        snapshot.deletedBy = info.deletedBy === 'sync' || snapshot.deletedBy === 'sync' ? 'sync' : 'owner'
+        snapshot.deleteReason = typeof info.deleteReason === 'string' && info.deleteReason !== ''
+          ? info.deleteReason
+          : (typeof snapshot.deleteReason === 'string' && snapshot.deleteReason !== '' ? snapshot.deleteReason : 'manual')
+      }
     }
     const previous = archive.sessions[id]
     if (previous === undefined || JSON.stringify(previous) !== JSON.stringify(snapshot)) {
@@ -624,6 +640,7 @@ export async function readOverview(ctx, options = {}) {
       archiveChanged = true
     }
   }
+
   for (const row of rows) archiveRow(row, row.id)
   for (const row of archivedRows) archiveRow(row, row.id)
   if (archiveChanged) await saveArchive(archive)
@@ -637,6 +654,8 @@ export async function readOverview(ctx, options = {}) {
   const totals = {
     today: { input: 0, cacheHit: 0, output: 0, requests: 0, toolCalls: 0, costUsd: 0 },
     all: { input: 0, cacheHit: 0, output: 0, requests: 0, toolCalls: 0, costUsd: 0 },
+    // «В том числе удалённые»: строки остаются в общих итогах, а здесь — их вклад.
+    deleted: { count: 0, costUsd: 0, costKnown: true },
   }
   for (const row of sessions) {
     totals.today.input += row.todayInput
@@ -651,7 +670,14 @@ export async function readOverview(ctx, options = {}) {
     totals.all.requests += row.requests
     totals.all.toolCalls += row.toolCalls
     totals.all.costUsd += row.costUsd ?? 0
+    if (row.deleted === true) {
+      totals.deleted.count += 1
+      if (row.costUsd === null || row.costUsd === undefined) totals.deleted.costKnown = false
+      else totals.deleted.costUsd += Number(row.costUsd) || 0
+    }
   }
+  if (!totals.deleted.costKnown) totals.deleted.costUsd = null
+  delete totals.deleted.costKnown
   return {
     generatedAt: Date.now(),
     todayStart,
@@ -659,6 +685,7 @@ export async function readOverview(ctx, options = {}) {
       ? {
           today: { ...totals.today, costUsd: null },
           all: { ...totals.all, costUsd: null },
+          deleted: { ...totals.deleted, costUsd: null },
         }
       : totals,
     sessions,

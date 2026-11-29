@@ -683,6 +683,118 @@ test('client.js: строки фильтров и пейджера есть в �
   assert.equal(ru[0].dictionary.period, 'Период')
 })
 
+test('client.js: «только удалённые», бейдж «удалена» и подсказка с датой/кем/причиной', async () => {
+  const { test: api, t } = await loadClient()
+  const now = Date.now()
+  const rows = [
+    sessionRow({ id: 'live', title: 'Живая' }),
+    sessionRow({
+      id: 'dead',
+      title: 'Удалённая',
+      deleted: true,
+      deletedAt: '2026-11-20T05:47:05.197Z',
+      deletedBy: 'owner',
+      deleteReason: 'manual',
+      archived: true,
+    }),
+  ]
+  const ids = list => list.map(row => row.id)
+  assert.deepEqual(ids(api.filterSessions(rows, api.DEFAULT_FILTERS, { now })), ['live', 'dead'], 'по умолчанию удалённые видны')
+  assert.deepEqual(ids(api.filterSessions(rows, { ...api.DEFAULT_FILTERS, onlyDeleted: true }, { now })), ['dead'])
+  assert.equal(api.activeFilterCount({ ...api.DEFAULT_FILTERS, onlyDeleted: true }), 1)
+  assert.equal(api.DICT.onlyDeleted, 'Только удалённые')
+
+  const tree = render(api.components.SessionRow({ row: rows[1], cost: 1, symbol: '$', t }))
+  const badge = elements(tree).find(node => typeof node.props?.className === 'string' && node.props.className.includes('dsh-exp-badge-deleted'))
+  assert.ok(badge, 'бейдж удалённой')
+  assert.equal(texts(badge).join(''), 'удалена')
+  const hint = String(badge.props.title)
+  assert.match(hint, /^удалено 20\.11\.2026 · владелец · вручную$/)
+  assert.match(String(tree.props.title), /удалено 20\.11\.2026/)
+
+  // Автор и причина из синхронизации тоже подписаны.
+  const sync = sessionRow({
+    id: 'sync',
+    deleted: true,
+    deletedAt: '2026-11-21T10:00:00.000Z',
+    deletedBy: 'sync',
+    deleteReason: 'made-local',
+    archived: true,
+  })
+  const syncHint = api.deletionHint(sync, t)
+  assert.match(syncHint, /синхронизация/)
+  assert.match(syncHint, /переведена в локальные/)
+  assert.equal(api.deletionHint(sessionRow({ id: 'plain' }), t), '')
+  assert.equal(api.deletionOf(sessionRow({ id: 'plain' })), null)
+  assert.equal(api.deletionReasonText('superseded', t), 'заменена новой копией')
+
+  // Удалённый субагент в разбивке тоже с бейджем и подсказкой.
+  const parent = sessionRow({
+    id: 'parent',
+    subagentCount: 1,
+    subagents: [{
+      id: 'sub-dead',
+      title: 'Задача',
+      depth: 1,
+      costUsd: 1,
+      copies: 0,
+      subagents: 0,
+      deleted: true,
+      deletedAt: '2026-11-22T10:00:00.000Z',
+      deletedBy: 'owner',
+      deleteReason: 'children',
+    }],
+  })
+  const expanded = render(api.components.SessionRow({ row: parent, cost: 1, symbol: '$', breakdownExpanded: true, t }))
+  const subBadge = withClass(expanded, 'dsh-exp-badge-deleted')[0]
+  assert.ok(subBadge, 'бейдж удалённого субагента')
+  assert.match(String(subBadge.props.title), /вместе с родителем/)
+})
+
+test('client.js: итоги — «в том числе удалённые: N · сумма» и счётчик в шапке', async () => {
+  const { test: api, t } = await loadClient()
+  const totals = { input: 100, cacheHit: 0, output: 50, requests: 2, toolCalls: 1 }
+  const tree = render(api.components.TotalCard({
+    title: 'За всё время',
+    totals,
+    cost: 3.5,
+    deleted: { count: 2, costUsd: 1.25 },
+    deletedCost: 1.25,
+    symbol: '$',
+    t,
+  }))
+  const text = texts(tree).join(' ')
+  assert.match(text, /в том числе удалённые: 2 · 1,25 \$/)
+  const note = withClass(tree, 'dsh-exp-deleted-note')[0]
+  assert.ok(note, 'строка про удалённые в карточке итогов')
+  assert.match(String(note.props.title), /удалена/)
+
+  const without = render(api.components.TotalCard({ title: 'За всё время', totals, cost: 3.5, symbol: '$', t }))
+  assert.equal(texts(without).join(' ').includes('в том числе удалённые'), false)
+
+  assert.equal(api.deletedCounterText(3, t), 'удалённых: 3')
+  assert.equal(api.deletedCounterText(0, t), '')
+  assert.equal(api.deletedTotalText({ count: 1 }, null, '$', t), 'в том числе удалённые: 1 · —')
+  assert.match(api.CSS, /\.dsh-exp-chip\.is-deleted\{/)
+  assert.match(api.CSS, /\.dsh-exp-badge-deleted\{/)
+  assert.match(api.CSS, /\.dsh-exp-deleted-note\{/)
+})
+
+test('client.js: словарь удаления и фильтра заполнен', async () => {
+  const { test: api } = await loadClient()
+  const required = [
+    'deleted', 'deletedHint', 'deletedTotal', 'deletedCount', 'onlyDeleted',
+    'deletedByOwner', 'deletedBySync', 'deletedAtPrefix',
+    'reasonManual', 'reasonChildren', 'reasonDuplicate', 'reasonMadeLocal',
+    'reasonSuperseded', 'reasonPrune', 'reasonExpired', 'reasonReplaced', 'deleteReasonUnknown',
+  ]
+  for (const key of required) {
+    assert.equal(typeof api.DICT[key], 'string', `в словаре есть ${key}`)
+    assert.ok(api.DICT[key] !== '', `${key} не пустой`)
+  }
+  assert.match(api.DICT.onlyDeleted, /удалённые/i)
+})
+
 test('client.js: обновление — строка карточки «Обслуживание», своей плашки нет', async () => {
   const { test: api, t } = await loadClient()
   let checks = 0
