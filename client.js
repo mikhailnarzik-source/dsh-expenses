@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
     /** Host-маршрут бюджета: настройки лимитов и текущая оценка периодов. */
     const BUDGET_ROUTE = '/api/expenses.budget'
     /** Build identity reported to the platform on balance requests. */
-    const CLIENT_VERSION = '0.4.22'
+    const CLIENT_VERSION = '0.4.24'
     const CURRENCY_KEY = 'dsh-expenses:currency'
     const CURRENCIES = ['₽', '$', '¥']
 
@@ -184,6 +184,8 @@ window.__ModuleLoader__.load({
       topUps: 'Последние пополнения',
       topUpsEmpty: 'Пополнения, замеченные плагином, появятся здесь.',
       topUpsHint: 'Фиксируются по росту пополняемого баланса с момента установки плагина; если пополнение совпало с расходом, сумма может быть неточной.', topUpsTotal: 'Всего пополнено',
+      topUpsFlowHint: 'Пополнения фиксируются по росту баланса. В поле суммы — только цифры и точка; запятая и кириллица не поддерживаются.',
+      topUpHowTo: 'Как пополнить',
       records: 'записей',
       topUpAction: 'Пополнить',
       topUpUnavailable: 'Ссылка на пополнение недоступна: баланс не подключён',
@@ -375,6 +377,9 @@ window.__ModuleLoader__.load({
 .dsh-exp-topup-amount{color:var(--dsw-alias-state-success-primary);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
 .dsh-exp-topups-empty{display:flex;flex:1;align-items:center;justify-content:center;margin:8px 0 0;text-align:center}
 .dsh-exp-topups-hint{margin-top:auto;padding-top:10px}
+.dsh-exp-topups-flow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-top:auto;padding-top:10px;min-width:0}
+.dsh-exp-topups-flow-hint{flex:1 1 240px;min-width:0;margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;font-weight:400;overflow-wrap:anywhere}
+.dsh-exp-topups-flow .dsh-exp-button{flex:0 0 auto}
 /* Карточка «Бюджет»: лимиты, прогресс-полосы и состояния периодов. */
 .dsh-exp-budget-card{--exp-accent:var(--dsw-alias-state-warn-primary);margin-bottom:16px;gap:14px}
 .dsh-exp-budget-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;min-width:0}
@@ -1746,6 +1751,7 @@ window.__ModuleLoader__.load({
       const t = props.t
       const embedded = props.embedded === true
       const entries = Array.isArray(props.entries) ? props.entries : []
+      const topUpUrl = typeof props.topUpUrl === 'string' && props.topUpUrl !== '' ? props.topUpUrl : ''
       const [page, setPage] = React.useState(1)
       const paged = paginate(entries, page, TOPUP_PAGE_SIZE)
       const totals = new Map()
@@ -1773,7 +1779,18 @@ window.__ModuleLoader__.load({
               paged.pageCount > 1
                 ? h(Pager, { t, page: paged.page, pageCount: paged.pageCount, total: paged.total, onPage: setPage })
                 : null),
-        h('p', { className: 'dsh-exp-card-note dsh-exp-topups-hint' }, t('topUpsHint')))
+        h('p', { className: 'dsh-exp-card-note dsh-exp-topups-hint' }, t('topUpsHint')),
+        h('div', { className: 'dsh-exp-topups-flow' },
+          h('p', { className: 'dsh-exp-card-note dsh-exp-topups-flow-hint', title: t('topUpsHint') }, t('topUpsFlowHint')),
+          topUpUrl === ''
+            ? null
+            : h('a', {
+                className: 'dsh-exp-button dsh-exp-button-secondary dsh-exp-button-small',
+                href: topUpUrl,
+                target: '_blank',
+                rel: 'noreferrer noopener',
+                title: t('balanceFooterHint'),
+              }, `${t('topUpHowTo')} ↗`)))
     }
 
     function RateLine(props) {
@@ -1977,7 +1994,7 @@ window.__ModuleLoader__.load({
             t,
           }),
           h('div', { className: 'dsh-exp-balance-col' },
-            h(TopUps, { entries: topUps, t, embedded: true }))),
+            h(TopUps, { entries: topUps, t, embedded: true, topUpUrl }))),
         h('div', { className: 'dsh-exp-card-footer' },
           h('span', { className: 'dsh-exp-card-note' }, t('balanceFooterHint'))))
     }
