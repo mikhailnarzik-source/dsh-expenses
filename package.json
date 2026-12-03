@@ -1,6 +1,6 @@
 {
   "name": "dsh-expenses",
-  "version": "0.4.24",
+  "version": "0.4.25",
   "private": true,
   "description": "Russian-language Expenses panel: account balance in USD/CNY, token usage, model requests, tool calls and estimated cost for every Session.",
   "type": "module",
@@ -25,6 +25,20 @@
       "patch": "./cordis.patch.yml"
     },
     "profile": {
+      "files": [
+        {
+          "path": "dsh-expenses/sessions.json",
+          "merge": "byId",
+          "key": "id",
+          "limit": 500
+        },
+        {
+          "path": "dsh-expenses/topups.json",
+          "merge": "byId",
+          "key": "id",
+          "limit": 60
+        }
+      ],
       "settings": [
         {
           "kind": "file",
