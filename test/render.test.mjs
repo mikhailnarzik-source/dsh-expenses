@@ -263,7 +263,7 @@ test('client.js: страница оформлена по единому сти�
   assert.equal(t('today'), 'Сегодня')
 })
 
-test('client.js: баланс и пополнения — один общий ряд, метрики и «Пополнить»', async () => {
+test('client.js: баланс — кошельки, метрики и «Пополнить», история пополнений — в «Дополнительно»', async () => {
   const { test: api, t } = await loadClient()
   const now = Date.now()
   const balance = {
@@ -295,7 +295,9 @@ test('client.js: баланс и пополнения — один общий р
 
   const cards = withClass(tree, 'dsh-exp-card')
   assert.equal(cards.length, 1, 'карточка баланса внутри общей сетки')
-  assert.ok(withClass(tree, 'dsh-exp-topups').length === 1, 'рядом история пополнений')
+  // Архив пополнений больше не занимает вторую колонку — он в «Дополнительно».
+  assert.equal(withClass(tree, 'dsh-exp-topups').length, 0, 'истории пополнений в карточке баланса нет')
+  assert.equal(withClass(tree, 'dsh-exp-topups-embedded').length, 0)
   assert.equal(withClass(tree, 'dsh-exp-balance-card').length, 1)
   assert.equal(withClass(tree, 'dsh-exp-balance-metrics').length, 1)
   assert.equal(withClass(tree, 'dsh-exp-card-footer').length > 0, true, 'у карточки есть футер')
@@ -307,7 +309,7 @@ test('client.js: баланс и пополнения — один общий р
   assert.match(text, /Бонусный:\s*\$2,00/)
   assert.match(text, /За 7 дней/)
   assert.match(text, /Средний расход/)
-  assert.match(text, /1 \$ = 79,12 ₽/)
+  assert.doesNotMatch(text, /1 \$ = 79,12 ₽/, 'курс не дублируется: он в «Дополнительно»')
 
   const topUp = elements(tree).find(node => node.type === 'a' && texts(node).join('').includes('Пополнить'))
   assert.ok(topUp, 'кнопка «Пополнить» — ссылка на сайт DeepSeek')
@@ -537,24 +539,36 @@ test('client.js: страница держит баланс, итоги и та�
   assert.equal([].concat(withClass(tree, 'dsh-exp-overview')[0].props.children).length, 1)
   const balanceCard = withClass(tree, 'dsh-exp-balance-card')[0]
   assert.ok(balanceCard, 'карточка баланса')
-  assert.equal(withClass(balanceCard, 'dsh-exp-balance-columns').length, 1, 'две колонки внутри карточки')
-  assert.equal(withClass(balanceCard, 'dsh-exp-topups-embedded').length, 1, 'пополнения — вторая колонка')
-  // Без данных таблица не рисуется, но блок итогов и справка (в аккордеоне) на месте.
+  assert.equal(withClass(balanceCard, 'dsh-exp-balance-columns').length, 1, 'кошельки и метрики в одной колонке')
+  assert.equal(withClass(balanceCard, 'dsh-exp-topups-embedded').length, 0, 'архив не в карточке баланса')
+  // Без данных таблица не рисуется, но блок итогов и «Дополнительно» на месте.
   assert.ok(all.some(node => node.props?.className === 'dsh-exp-cards'))
   assert.ok(all.some(node => node.props?.className === 'dsh-exp-pricing'), 'цены внутри «Дополнительно»')
   assert.equal(withClass(tree, 'dsh-exp-table-scroll').length, 0)
+  // «Дополнительно» держит справку, архив пополнений и обслуживание.
+  const more = withClass(tree, 'dsh-exp-acc').find(acc => texts(acc).join(' ').includes('Дополнительно'))
+  assert.ok(more, 'аккордеон «Дополнительно»')
+  assert.ok(elements(more).some(node => node.props?.className === 'dsh-exp-topups'), 'архив пополнений в «Дополнительно»')
+  assert.ok(elements(more).some(node => node.props?.className === 'dsh-exp-service'), 'обслуживание в «Дополнительно»')
+  // Лимиты бюджета свёрнуты в карточке «Бюджет», статусы периодов — на виду.
+  const budgetCard = withClass(tree, 'dsh-exp-budget-card')[0]
+  assert.ok(budgetCard, 'карточка бюджета на странице')
+  assert.equal(withClass(budgetCard, 'dsh-exp-budget-row').length, 3, 'статусы периодов видны')
+  assert.equal(withClass(budgetCard, 'dsh-exp-acc').length, 1, 'поля лимитов — в свёрнутом блоке')
 })
 
-test('client.js: аккордеоны «Дополнительно» и «Опасная зона» свёрнуты, опасно — внизу', async () => {
-  const { registered, test: api } = await loadClient()
+test('client.js: аккордеоны свёрнуты — «Лимиты и порог» в бюджете, «Дополнительно», «Опасная зона» внизу', async () => {
+  const { registered } = await loadClient()
   const main = registered.find(entry => entry.options.name === 'main')
   const tree = render(main.component({}))
   const accordions = withClass(tree, 'dsh-exp-acc')
-  assert.equal(accordions.length, 2, 'без данных фильтры не показываются: справка и опасная зона')
-  const titles = accordions.map(node => texts(node).join(' '))
-  assert.match(titles[0], /Дополнительно/, 'первый — справка')
-  assert.match(titles[1], /Опасная зона/, 'второй — опасная зона внизу')
-  assert.ok(accordions[1].props.className.includes('is-danger'), 'опасная зона выделена красным')
+  assert.equal(accordions.length, 3, 'без данных: лимиты бюджета, «Дополнительно» и опасная зона')
+  const more = accordions.find(acc => texts(acc).join(' ').includes('Дополнительно'))
+  assert.ok(more, 'аккордеон «Дополнительно»')
+  const danger = accordions.find(acc => acc.props.className.includes('is-danger'))
+  assert.ok(danger, 'опасная зона выделена красным')
+  assert.match(texts(danger).join(' '), /Опасная зона/, 'опасная зона внизу')
+  assert.equal(accordions.at(-1), danger, 'опасная зона — последний аккордеон страницы')
   for (const accordion of accordions) {
     const toggle = elements(accordion).find(node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
     assert.ok(toggle, 'у аккордеона есть кнопка-заголовок')
@@ -563,9 +577,11 @@ test('client.js: аккордеоны «Дополнительно» и «Опа
     assert.ok(body, 'тело аккордеона')
     assert.equal(body.props.hidden, true, 'тело скрыто атрибутом hidden')
   }
-  // «Дополнительно» содержит цены DeepSeek и курс.
-  assert.ok(elements(accordions[0]).some(node => node.props?.className === 'dsh-exp-pricing'))
-  assert.ok(elements(accordions[0]).some(node => node.props?.className === 'dsh-exp-rate'))
+  // «Дополнительно» содержит цены DeepSeek, курс, архив и обслуживание.
+  assert.ok(elements(more).some(node => node.props?.className === 'dsh-exp-pricing'))
+  assert.ok(elements(more).some(node => node.props?.className === 'dsh-exp-rate'))
+  assert.ok(elements(more).some(node => node.props?.className === 'dsh-exp-topups'))
+  assert.ok(elements(more).some(node => node.props?.className === 'dsh-exp-service'))
 })
 
 test('client.js: аккордеон «Фильтры» — свёрнут, бейдж активных, сохранение рядом', async () => {
@@ -669,7 +685,8 @@ test('client.js: таблица — фиксированная шапка и п�
   assert.match(api.CSS, /\.dsh-exp-table-scroll\{[^}]*max-height:min\(72vh,640px\)/)
   assert.match(api.CSS, /\.dsh-exp-table-scroll\{[^}]*overflow-y:auto/)
   assert.match(api.CSS, /\.dsh-exp-acc-body\[hidden\]\{display:none\}/)
-  assert.match(api.CSS, /\.dsh-exp-balance-columns\{display:grid;grid-template-columns:minmax\(0,1\.3fr\) minmax\(0,1fr\)/)
+  assert.match(api.CSS, /\.dsh-exp-balance-columns\{display:grid;grid-template-columns:minmax\(0,1fr\)/)
+  assert.match(api.CSS, /\.dsh-exp-budget-card \.dsh-exp-acc\{margin-top:2px\}/, 'лимиты бюджета — свёрнутый блок в карточке')
   assert.match(api.CSS, /\.dsh-exp-save-badge\.is-dirty\{[^}]*state-warn-primary/)
   assert.ok(api.CSS.includes('.dsh-exp-balance-columns{grid-template-columns:minmax(0,1fr)}'), 'на 900 колонки становятся одной')
 })

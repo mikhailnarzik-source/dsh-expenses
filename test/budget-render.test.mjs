@@ -343,12 +343,30 @@ test('клиент: карточка «Бюджет» — правки поле�
   selects[1].props.onChange({ target: { value: 'usd' } })
   assert.deepEqual(edits[3], ['threshold', 'mode', 'usd'])
 
-  const buttons = elements(tree).filter(node => node.type === 'button')
+  const buttons = elements(tree).filter(node => node.type === 'button'
+    && typeof node.props?.className === 'string' && node.props.className.includes('dsh-exp-button'))
   assert.deepEqual(buttons.map(node => texts(node).join('')), ['Отменить', 'Сохранить бюджет'])
   buttons[1].props.onClick()
   assert.deepEqual(edits[4], ['save'])
   buttons[0].props.onClick()
   assert.deepEqual(edits[5], ['revert'])
+})
+
+test('клиент: карточка «Бюджет» — поля лимитов свёрнуты в «Лимиты и порог»', async () => {
+  const { test: api, t } = await loadClient()
+  const tree = render(api.components.BudgetCard(cardProps(api, t)))
+  const accordions = withClass(tree, 'dsh-exp-acc')
+  assert.equal(accordions.length, 1, 'поля лимитов живут в одном свёрнутом блоке')
+  const accordion = accordions[0]
+  const toggle = elements(accordion).find(node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  assert.ok(toggle, 'кнопка-заголовок «Лимиты и порог»')
+  assert.match(texts(toggle).join(' '), /Лимиты и порог/)
+  assert.equal(toggle.props['aria-expanded'], 'false', 'по умолчанию свёрнуто')
+  const body = elements(accordion).find(node => node.props?.className === 'dsh-exp-acc-body')
+  assert.equal(body.props.hidden, true, 'тело с полями скрыто атрибутом hidden')
+  // Статусы бюджетов остаются на виду: три строки и полосы — вне свёрнутого блока.
+  assert.equal(withClass(tree, 'dsh-exp-budget-row').length, 3)
+  assert.equal(elements(tree).filter(node => node.props?.role === 'progressbar').length, 3)
 })
 
 test('клиент: сохранение бюджета — POST настроек и чтение оценки; ошибка без падения', async () => {

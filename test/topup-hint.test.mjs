@@ -214,7 +214,13 @@ test('client: подсказка видна в карточке пополнен
   assert.match(card.props.className, /dsh-exp-topups/)
   assert.ok(withClass(card, 'dsh-exp-topups-flow').length === 1)
 
-  // Подсказка видна и в единой карточке «Баланс» (встроенный режим не скрывает её).
+  // Подсказка видна на странице: архив пополнений лежит в «Дополнительно».
+  const page = render(api.components.ExpensesPage({}))
+  const more = withClass(page, 'dsh-exp-acc').find(acc => texts(acc).join(' ').includes('Дополнительно'))
+  assert.ok(more, 'аккордеон «Дополнительно» на странице')
+  assert.match(texts(more).join(' '), /Пополнения фиксируются по росту баланса/)
+  assert.equal(withClass(more, 'dsh-exp-topups-flow-hint').length, 1)
+  // В карточке «Баланс» архива больше нет — она показывает только суммы и «Пополнить».
   const balanceCard = render(api.components.BalanceCard({
     balance: BALANCE_WITH_LINK,
     topUps: entries,
@@ -225,8 +231,8 @@ test('client: подсказка видна в карточке пополнен
     symbol: '$',
     t,
   }))
-  assert.match(texts(balanceCard).join(' '), /Пополнения фиксируются по росту баланса/)
-  assert.ok(withClass(balanceCard, 'dsh-exp-topups-flow-hint').length === 1)
+  assert.equal(withClass(balanceCard, 'dsh-exp-topups-flow-hint').length, 0, 'история и её подсказка — в «Дополнительно»')
+  assert.doesNotMatch(texts(balanceCard).join(' '), /Пополнения фиксируются по росту баланса/)
 })
 
 test('client: «Как пополнить» — кнопка 32/10 при наличии URL и безопасный target', async () => {
@@ -267,20 +273,13 @@ test('client: без ссылки провайдера кнопки «Как п�
     assert.equal(withClass(tree, 'dsh-exp-topups-flow-hint').length, 1, 'подсказка на месте')
   }
 
-  // Карточка «Баланс» без подключённого аккаунта: подсказка есть, ссылки нет.
-  const balanceCard = render(api.components.BalanceCard({
-    balance: { status: 'signed-out', data: null, updatedAt: 0 },
-    topUps: [],
-    todayCost: null,
-    weekCost: null,
-    averageCost: null,
-    rateText: 'Курс недоступен',
-    symbol: '$',
-    t,
-  }))
-  assert.ok(withClass(balanceCard, 'dsh-exp-topups-flow-hint').length === 1)
+  // Страница без подключённого аккаунта: подсказка в «Дополнительно» есть, ссылки нет.
+  const page = render(api.components.ExpensesPage({}))
+  const more = withClass(page, 'dsh-exp-acc').find(acc => texts(acc).join(' ').includes('Дополнительно'))
+  assert.ok(more, 'аккордеон «Дополнительно»')
+  assert.equal(withClass(more, 'dsh-exp-topups-flow-hint').length, 1)
   assert.equal(
-    elements(balanceCard).filter(node => node.type === 'a' && texts(node).join('').includes('Как пополнить')).length,
+    elements(page).filter(node => node.type === 'a' && texts(node).join('').includes('Как пополнить')).length,
     0,
   )
 })

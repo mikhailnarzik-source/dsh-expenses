@@ -87,6 +87,7 @@ window.__ModuleLoader__.load({
     /** Состояние аккордеонов: фильтры, справка и опасная зона — свёрнуты по умолчанию. */
     const FILTERS_OPEN_KEY = 'dsh-expenses:filters-open'
     const MORE_OPEN_KEY = 'dsh-expenses:more-open'
+    const BUDGET_LIMITS_OPEN_KEY = 'dsh-expenses:budget-limits-open'
     const DANGER_OPEN_KEY = 'dsh-expenses:danger-open'
     /** Sessions per page and top-ups per page in the two histories. */
     const SESSION_PAGE_SIZE = 30
@@ -256,8 +257,8 @@ window.__ModuleLoader__.load({
       changesPresent: 'есть изменения',
       changesNone: 'изменений нет',
       moreTitle: 'Дополнительно',
-      moreBadge: 'справка',
-      moreHint: 'Цены DeepSeek, курс валют и источник — это справка, а не ежедневная настройка, поэтому раздел свёрнут.',
+      moreBadge: 'архив и справка',
+      moreHint: 'Цены и курс, история пополнений и обслуживание — редкие разделы, поэтому они свёрнуты. Ежедневные суммы, бюджет и таблица остаются на виду.',
       dangerTitle: 'Опасная зона',
       dangerHint: 'Сброс вернёт валюту, сортировку и фильтры к значениям по умолчанию. История расходов и пополнений не удаляется.',
       dangerReset: 'Сбросить настройки панели',
@@ -289,6 +290,8 @@ window.__ModuleLoader__.load({
       budgetSaveFailed: 'Не удалось сохранить бюджет',
       budgetCurrency: 'Валюта отображения',
       budgetProgress: 'Прогресс бюджета',
+      budgetLimitsTitle: 'Лимиты и порог',
+      budgetLimitsBadge: 'редко',
     }
 
     const CSS = `
@@ -514,6 +517,9 @@ window.__ModuleLoader__.load({
 .dsh-exp-acc-body .dsh-exp-filters{padding:0;border-bottom:0}
 .dsh-exp-acc-hint{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;text-align:justify;hyphens:auto}
 .dsh-exp-acc-body .dsh-exp-pricing{margin:0}
+.dsh-exp-acc-body .dsh-exp-topups{margin:0;height:auto}
+.dsh-exp-acc-body .dsh-exp-service{margin:0}
+.dsh-exp-budget-card .dsh-exp-acc{margin-top:2px}
 /* Ряд сохранения рядом с полями: бейдж изменений и кнопки. */
 .dsh-exp-save-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;min-width:0;margin-top:2px}
 .dsh-exp-save-badge{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:1px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:11.5px;font-weight:600;line-height:18px;white-space:nowrap}
@@ -523,7 +529,7 @@ window.__ModuleLoader__.load({
 /* Баланс и пополнения: одна карточка, две колонки. */
 .dsh-exp-balance-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;min-width:0}
 .dsh-exp-balance-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;min-width:0}
-.dsh-exp-balance-columns{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px;align-items:stretch;min-width:0}
+.dsh-exp-balance-columns{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:stretch;min-width:0}
 .dsh-exp-balance-col{display:flex;flex-direction:column;gap:12px;min-width:0;justify-content:flex-start}
 .dsh-exp-balance-col + .dsh-exp-balance-col{border-left:.5px solid var(--dsw-alias-border-l1);padding-left:16px}
 .dsh-exp-topups-embedded,.dsh-exp-topups-embedded:hover{border:0;border-radius:0;background:transparent;padding:0;height:auto}
@@ -1956,20 +1962,18 @@ window.__ModuleLoader__.load({
             label: t('averageSession'),
             value: props.averageCost === null || props.averageCost === undefined ? '—' : formatMoney(props.averageCost, props.symbol),
             title: t('averageHint'),
-          }),
-          h(Metric, { label: t('rateLabel'), value: props.rateText })))
+          })))
     }
 
     /**
-     * Единая карточка «Баланс»: слева кошельки и метрики, справа история
-     * пополнений, «Пополнить» — в шапке рядом с балансом.
+     * Единая карточка «Баланс»: кошельки, метрики и «Пополнить» в шапке.
+     * История пополнений и курс вынесены в «Дополнительно»: это архив и справка.
      */
     function BalanceCard(props) {
       const t = props.t
       const balance = props.balance
       const data = balance.data
       const ready = balance.status === 'ready' && data !== null && typeof data === 'object'
-      const topUps = Array.isArray(props.topUps) ? props.topUps : []
       const topUpUrl = ready && data.links !== null && typeof data.links === 'object'
         && typeof data.links.topUpUrl === 'string' && data.links.topUpUrl !== ''
         ? data.links.topUpUrl
@@ -1992,9 +1996,7 @@ window.__ModuleLoader__.load({
             rateText: props.rateText,
             symbol: props.symbol,
             t,
-          }),
-          h('div', { className: 'dsh-exp-balance-col' },
-            h(TopUps, { entries: topUps, t, embedded: true, topUpUrl }))),
+          })),
         h('div', { className: 'dsh-exp-card-footer' },
           h('span', { className: 'dsh-exp-card-note' }, t('balanceFooterHint'))))
     }
@@ -2104,47 +2106,55 @@ window.__ModuleLoader__.load({
               onChange: event => onCurrency(event.target.value),
             }, CURRENCIES.map(item => h('option', { key: item, value: item }, item))))),
         h('div', { className: 'dsh-exp-budget-rows' }, periods.map(row)),
-        h('div', { className: 'dsh-exp-budget-fields' },
-          BUDGET_PERIODS.map(limitField),
-          h('label', { className: 'dsh-exp-field' },
-            h('span', { className: 'dsh-exp-field-label' }, t('budgetThreshold')),
-            h('select', {
-              className: 'dsh-exp-select',
-              value: thresholdMode,
-              'aria-label': t('budgetThreshold'),
-              onChange: event => onDraft('threshold', 'mode', event.target.value),
+        // Лимиты и порог — редкая настройка: на виду только статус бюджетов,
+        // поля и их сохранение живут в свёрнутом блоке внутри карточки.
+        h(Accordion, {
+          id: 'dsh-exp-budget-limits',
+          storageKey: BUDGET_LIMITS_OPEN_KEY,
+          title: t('budgetLimitsTitle'),
+          badge: props.dirty === true ? t('changesPresent') : t('budgetLimitsBadge'),
+        },
+          h('p', { className: 'dsh-exp-acc-hint' }, t('budgetHint')),
+          h('div', { className: 'dsh-exp-budget-fields' },
+            BUDGET_PERIODS.map(limitField),
+            h('label', { className: 'dsh-exp-field' },
+              h('span', { className: 'dsh-exp-field-label' }, t('budgetThreshold')),
+              h('select', {
+                className: 'dsh-exp-select',
+                value: thresholdMode,
+                'aria-label': t('budgetThreshold'),
+                onChange: event => onDraft('threshold', 'mode', event.target.value),
+              },
+                h('option', { value: 'percent' }, t('budgetThresholdPercent')),
+                h('option', { value: 'usd' }, t('budgetThresholdAmount')))),
+            h('label', {
+              className: 'dsh-exp-field',
+              title: thresholdMode === 'usd' ? t('budgetThresholdAmount') : t('budgetThresholdPercent'),
             },
-              h('option', { value: 'percent' }, t('budgetThresholdPercent')),
-              h('option', { value: 'usd' }, t('budgetThresholdAmount')))),
-          h('label', {
-            className: 'dsh-exp-field',
-            title: thresholdMode === 'usd' ? t('budgetThresholdAmount') : t('budgetThresholdPercent'),
-          },
-            h('span', { className: 'dsh-exp-field-label' }, thresholdMode === 'usd' ? t('budgetThresholdAmount') : t('budgetThresholdPercent')),
-            h('input', {
-              className: 'dsh-exp-input',
-              type: 'number',
-              ...(thresholdMode === 'usd'
-                ? { min: '0', step: 'any', placeholder: '0' }
-                : { min: '1', max: '100', step: '1' }),
-              inputMode: 'decimal',
-              value: draft.threshold?.value ?? '',
-              'aria-label': t('budgetThreshold'),
-              onChange: event => onDraft('threshold', 'value', event.target.value),
-            }))),
-        h(SaveRow, {
-          dirty: props.dirty === true,
-          busy: props.busy === true,
-          dirtyLabel: t('changesPresent'),
-          cleanLabel: t('changesNone'),
-          saveLabel: t('budgetSave'),
-          revertLabel: t('filtersRevert'),
-          onSave: props.onSave,
-          onRevert: props.onRevert,
-        }),
-        note === '' ? null : h('p', { className: props.noteError === true ? 'dsh-exp-budget-note is-error' : 'dsh-exp-budget-note', role: 'status' }, note),
-        h('p', { className: 'dsh-exp-budget-hint', title: t('budgetNotifyHint') }, t('budgetHint')),
-        h('p', { className: 'dsh-exp-budget-hint' }, t('budgetNotifyHint')))
+              h('span', { className: 'dsh-exp-field-label' }, thresholdMode === 'usd' ? t('budgetThresholdAmount') : t('budgetThresholdPercent')),
+              h('input', {
+                className: 'dsh-exp-input',
+                type: 'number',
+                ...(thresholdMode === 'usd'
+                  ? { min: '0', step: 'any', placeholder: '0' }
+                  : { min: '1', max: '100', step: '1' }),
+                inputMode: 'decimal',
+                value: draft.threshold?.value ?? '',
+                'aria-label': t('budgetThreshold'),
+                onChange: event => onDraft('threshold', 'value', event.target.value),
+              }))),
+          h(SaveRow, {
+            dirty: props.dirty === true,
+            busy: props.busy === true,
+            dirtyLabel: t('changesPresent'),
+            cleanLabel: t('changesNone'),
+            saveLabel: t('budgetSave'),
+            revertLabel: t('filtersRevert'),
+            onSave: props.onSave,
+            onRevert: props.onRevert,
+          }),
+          note === '' ? null : h('p', { className: props.noteError === true ? 'dsh-exp-budget-note is-error' : 'dsh-exp-budget-note', role: 'status' }, note),
+          h('p', { className: 'dsh-exp-budget-hint' }, t('budgetNotifyHint'))))
     }
 
     /** Одна карточка «Баланс»: баланс, метрики и пополнения в двух колонках. */
@@ -2415,6 +2425,13 @@ window.__ModuleLoader__.load({
       const rateText = rateData !== null && Number.isFinite(Number(rateData.rubPerUsd))
         ? `1 $ = ${rateFormat.format(Number(rateData.rubPerUsd))} ₽`
         : t('rateFailed')
+      /** Ссылка «Пополнить» из ответа баланса: нужна и карточке, и архиву в «Дополнительно». */
+      const topUpUrl = balance.status === 'ready'
+        && balance.data !== null && typeof balance.data === 'object'
+        && balance.data.links !== null && typeof balance.data.links === 'object'
+        && typeof balance.data.links.topUpUrl === 'string' && balance.data.links.topUpUrl !== ''
+        ? balance.data.links.topUpUrl
+        : ''
 
       /** Remember the new sort; the first click on a column picks its natural direction. */
       const toggleSort = (key) => {
@@ -2699,17 +2716,19 @@ window.__ModuleLoader__.load({
                   store(CURRENCY_KEY, value)
                 },
                 t,
+              }),
+              // Архив пополнений — редкий раздел: живёт рядом со справкой.
+              h(TopUps, { entries: topUps, t, topUpUrl }),
+              h(MaintenanceCard, {
+                update,
+                result: updateResult,
+                busy: updateBusy,
+                note: updateNote,
+                t,
+                onCheck: checkUpdates,
+                onInstall: installUpdate,
+                onReload: () => window.location.reload(),
               })),
-            h(MaintenanceCard, {
-              update,
-              result: updateResult,
-              busy: updateBusy,
-              note: updateNote,
-              t,
-              onCheck: checkUpdates,
-              onInstall: installUpdate,
-              onReload: () => window.location.reload(),
-            }),
             h('div', { className: 'dsh-exp-table-wrap' },
               rows.length > 0
                 ? h('div', { className: 'dsh-exp-toolbar' },
