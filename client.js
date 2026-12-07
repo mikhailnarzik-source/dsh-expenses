@@ -146,7 +146,7 @@ window.__ModuleLoader__.load({
       reasonManual: 'вручную', reasonChildren: 'вместе с родителем', reasonDuplicate: 'копия уже была в зеркале',
       reasonMadeLocal: 'переведена в локальные', reasonSuperseded: 'заменена новой копией',
       reasonPrune: 'автоочистка', reasonExpired: 'истёк карантин', reasonReplaced: 'заменена новой копией',
-      deletedByOwner: 'владелец', deletedBySync: 'синхронизация', deletedAtPrefix: 'удалено',
+      deletedByOwner: 'владелец', deletedBySync: 'синхронизация', deletedByUnknown: 'неизвестно', deletedAtPrefix: 'удалено',
       deletedTotal: 'в том числе удалённые', deletedCount: 'удалённых',
       local: 'локальная', localHint: 'Локальная сессия: не синхронизируется, но расходы учитываются.',
       subagentCount: 'субагентов', copiesHint: 'Копии одной сессии не складываются: показан экземпляр с максимальной стоимостью.',
@@ -603,9 +603,12 @@ window.__ModuleLoader__.load({
       if (row === null || typeof row !== 'object' || row.deleted !== true) return null
       const raw = row.deletedAt
       const ms = typeof raw === 'number' ? raw : (typeof raw === 'string' ? Date.parse(raw) : Number.NaN)
+      const rawBy = typeof row.deletedBy === 'string' ? row.deletedBy.trim() : ''
       return {
         at: Number.isFinite(ms) ? ms : null,
-        by: row.deletedBy === 'sync' ? 'sync' : (row.deletedBy === 'owner' ? 'owner' : ''),
+        // Автор: owner/sync из tombstones, deviceId или 'unknown' из события
+        // удаления. Неизвестное значение показываем как есть, не выдумываем.
+        by: rawBy,
         reason: typeof row.deleteReason === 'string' ? row.deleteReason : '',
       }
     }
@@ -625,6 +628,8 @@ window.__ModuleLoader__.load({
       else parts.push(t('deletedAtPrefix'))
       if (deletion.by === 'sync') parts.push(t('deletedBySync'))
       else if (deletion.by === 'owner') parts.push(t('deletedByOwner'))
+      else if (deletion.by === 'unknown') parts.push(t('deletedByUnknown'))
+      else if (deletion.by !== '') parts.push(deletion.by)
       if (deletion.reason !== '') parts.push(deletionReasonText(deletion.reason, t))
       return parts.join(' · ')
     }

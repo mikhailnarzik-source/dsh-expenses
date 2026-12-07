@@ -271,10 +271,14 @@ test('budget: файл настроек и состояния — запись, 
     assert.deepEqual(loaded.threshold, { mode: 'usd', value: 2 })
 
     assert.deepEqual((await loadBudgetPushState()).keys, {})
-    const state = markBudgetPushed(emptyBudgetPushState(), 'expenses-budget:day:over:2026-11-29', NOW)
+    // Ключ пишем текущим временем: loadBudgetPushState отбрасывает записи старше
+    // недели от реального Date.now(), а фиксированный NOW со временем протухает.
+    const now = Date.now()
+    const key = 'expenses-budget:day:over:2026-11-29'
+    const state = markBudgetPushed(emptyBudgetPushState(), key, now)
     await saveBudgetPushState(state)
     const restored = await loadBudgetPushState()
-    assert.deepEqual(restored.keys, { 'expenses-budget:day:over:2026-11-29': NOW }, 'дедупликация переживает перезапуск')
+    assert.deepEqual(restored.keys, { [key]: now }, 'дедупликация переживает перезапуск')
   } finally {
     process.env.DSH_HOME = previous
     await rm(home, { recursive: true, force: true })

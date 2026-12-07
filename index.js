@@ -38,9 +38,16 @@ import {
   BUDGET_PUSH_PATH,
 } from './lib/budget.mjs'
 import { createSessionFacts, dshHome } from './lib/session-facts.mjs'
+import { markDeletedRecords, normalizeDeletedIds, pruneArchiveSessions } from './lib/deletion.mjs'
 
 /** Absolute route registered on the browser-authenticated Fetch bridge. */
 export const OVERVIEW_PATH = '/api/expenses.overview'
+
+/**
+ * Событие удаления сессии от dsh-sessions (необязательная интеграция).
+ * Запись расходов не стирается — только помечается `deleted*`.
+ */
+export const SESSION_DELETED_PATH = '/api/dsh-expenses/session-deleted'
 
 /** Куда складывается история сессий, чтобы стоимость не пропадала после удаления. */
 export const ARCHIVE_PATH = join(homedir(), '.dsh', 'dsh-expenses', 'sessions.json')
@@ -68,27 +75,44 @@ async function loadArchive() {
   }
 }
 
-/** Сохранить архив: не чаще раза в 15 секунд и только при изменениях. */
+/**
+ * Очередь изменения архива: событие удаления читает файл, меняет и пишет его
+ * целиком, поэтому два одновременных события без очереди затёрли бы метки друг
+ * друга. Работа вне очереди (обзор) сюда не входит.
+ */
+let archiveWriteChain = Promise.resolve()
+function exclusiveArchiveWrite(worker) {
+  const run = archiveWriteChain.then(worker, worker)
+  archiveWriteChain = run.then(() => undefined, () => undefined)
+  return run
+}
+
+/**
+ * Сохранить архив: не чаще раза в 15 секунд и только при изменениях.
+ * `force` пишет сразу (событие удаления не должно ждать троттлинга).
+ * Чистка лимита удалённые записи не выбрасывает.
+ * @returns {boolean} записано ли (false — ошибка диска).
+ */
 let archiveSavedAt = 0
 let archivePending = null
-async function saveArchive(archive) {
+async function saveArchive(archive, options = {}) {
+  const force = options.force === true
   const now = Date.now()
-  if (now - archiveSavedAt < 15000) {
+  if (!force && now - archiveSavedAt < 15000) {
     archivePending = archive
-    return
+    return true
   }
   archiveSavedAt = now
   archivePending = null
-  const ids = Object.keys(archive.sessions)
-  if (ids.length > ARCHIVE_LIMIT) {
-    ids.sort((left, right) => (Number(archive.sessions[right]?.updatedAt) || 0) - (Number(archive.sessions[left]?.updatedAt) || 0))
-    for (const id of ids.slice(ARCHIVE_LIMIT)) delete archive.sessions[id]
-  }
+  pruneArchiveSessions(archive, ARCHIVE_LIMIT)
   try {
     await mkdir(dirname(archiveFile()), { recursive: true })
     await writeFile(archiveFile(), JSON.stringify(archive), 'utf8')
+    return true
   } catch {
-    // Архив — удобство; его сбой не должен ломать панель.
+    // Архив — удобство; его сбой не должен ломать панель, но маршрут удаления
+    // должен узнать о неудаче, чтобы интеграция повторила событие.
+    return false
   }
 }
 
@@ -638,7 +662,11 @@ export async function readOverview(ctx, options = {}) {
       if (deleted) {
         snapshot.deleted = true
         if (info.deletedAt !== undefined && snapshot.deletedAt !== info.deletedAt) snapshot.deletedAt = info.deletedAt
-        snapshot.deletedBy = info.deletedBy === 'sync' || snapshot.deletedBy === 'sync' ? 'sync' : 'owner'
+        // Автор первого события сохраняется: событие маршрута может записать
+        // deviceId, а метка tombstones — только owner/sync. Неизвестного автора
+        // не выдумываем — `unknown` из события остаётся как есть.
+        const snapshotBy = typeof snapshot.deletedBy === 'string' ? snapshot.deletedBy.trim() : ''
+        if (snapshotBy === '') snapshot.deletedBy = info.deletedBy === 'sync' ? 'sync' : 'owner'
         snapshot.deleteReason = typeof info.deleteReason === 'string' && info.deleteReason !== ''
           ? info.deleteReason
           : (typeof snapshot.deleteReason === 'string' && snapshot.deleteReason !== '' ? snapshot.deleteReason : 'manual')
@@ -1444,6 +1472,48 @@ export function apply(ctx) {
       }
     },
   }), 'expenses: topups merge route')
+  // Событие удаления сессии от dsh-sessions (если тот установлен): запись
+  // расходов остаётся в архиве с полями `deleted*`, чтобы стоимость не
+  // пропадала из истории и уезжала на второе устройство профильной синхронизацией.
+  // Без dsh-sessions маршрут просто не вызывается — панель работает как раньше.
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: SESSION_DELETED_PATH,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: async (request) => {
+      let payload
+      try {
+        payload = (await request.json()) ?? {}
+      } catch {
+        return jsonResponse({ ok: false, error: 'invalid JSON body' }, 400)
+      }
+      if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+        return jsonResponse({ ok: false, error: 'body must be an object' }, 400)
+      }
+      const normalized = normalizeDeletedIds(payload.ids)
+      if (normalized.error !== '') return jsonResponse({ ok: false, error: normalized.error }, 400)
+      if (normalized.ids.length === 0) return jsonResponse({ ok: true, marked: [], missing: [] })
+      try {
+        const outcome = await exclusiveArchiveWrite(async () => {
+          const archive = await loadArchive()
+          const result = markDeletedRecords(archive, normalized.ids, {
+            deletedAt: payload.deletedAt,
+            deletedBy: payload.deletedBy,
+          })
+          const saved = result.changed > 0 ? await saveArchive(archive, { force: true }) : true
+          return { result, saved }
+        })
+        if (!outcome.saved) return jsonResponse({ ok: false, error: 'archive write failed' }, 500)
+        const result = outcome.result
+        if (result.marked.length > 0 || result.missing.length > 0) {
+          void appendLog('session-deleted', true, `помечено ${result.marked.length}, неизвестно ${result.missing.length}`)
+        }
+        return jsonResponse({ ok: true, marked: result.marked, missing: result.missing })
+      } catch (error) {
+        return jsonResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500)
+      }
+    },
+  }), 'expenses: session-deleted route')
   // Настройки бюджета и его текущая оценка: GET читает, POST сохраняет и
   // сразу пересчитывает по кэшу обзора, отправляя уведомления с dedupeKey.
   ctx.effect(() => ctx.connection.fetch.register({

@@ -778,6 +778,35 @@ test('client.js: «только удалённые», бейдж «удален�
   assert.match(String(subBadge.props.title), /вместе с родителем/)
 })
 
+test('client.js: автор удаления — deviceId/unknown; фильтр и сортировка удалённых', async () => {
+  const { test: api, t } = await loadClient()
+  const device = sessionRow({
+    id: 'device-dead',
+    deleted: true,
+    deletedAt: '2026-12-01T10:00:00.000Z',
+    deletedBy: 'device-abc',
+    costUsd: 2,
+    archived: true,
+  })
+  const unknown = sessionRow({ id: 'unknown-dead', deleted: true, deletedBy: 'unknown', archived: true })
+  assert.match(api.deletionHint(device, t), /device-abc/, 'deviceId показывается как есть')
+  assert.doesNotMatch(api.deletionHint(device, t), /владелец/, 'deviceId не подменяется владельцем')
+  assert.match(api.deletionHint(unknown, t), /неизвестно/)
+  assert.equal(api.deletionOf(device).by, 'device-abc')
+  assert.equal(api.deletionOf(unknown).by, 'unknown')
+
+  // Фильтр «только удалённые» и сортировка работают с любым автором.
+  const rows = [device, unknown, sessionRow({ id: 'live', costUsd: 5 })]
+  const now = Date.now()
+  assert.deepEqual(api.filterSessions(rows, api.DEFAULT_FILTERS, { now }).map(row => row.id), ['device-dead', 'unknown-dead', 'live'])
+  assert.deepEqual(
+    api.filterSessions(rows, { ...api.DEFAULT_FILTERS, onlyDeleted: true }, { now }).map(row => row.id),
+    ['device-dead', 'unknown-dead'],
+  )
+  assert.deepEqual(api.sortRows(rows, 'cost', 'desc').map(row => row.id), ['live', 'device-dead', 'unknown-dead'])
+  assert.equal(api.sortRows(rows, 'cost', 'desc').at(-1).deleted, true, 'удалённая строка не выпадает из сортировки')
+})
+
 test('client.js: итоги — «в том числе удалённые: N · сумма» и счётчик в шапке', async () => {
   const { test: api, t } = await loadClient()
   const totals = { input: 100, cacheHit: 0, output: 50, requests: 2, toolCalls: 1 }
@@ -811,7 +840,7 @@ test('client.js: словарь удаления и фильтра заполн�
   const { test: api } = await loadClient()
   const required = [
     'deleted', 'deletedHint', 'deletedTotal', 'deletedCount', 'onlyDeleted',
-    'deletedByOwner', 'deletedBySync', 'deletedAtPrefix',
+    'deletedByOwner', 'deletedBySync', 'deletedByUnknown', 'deletedAtPrefix',
     'reasonManual', 'reasonChildren', 'reasonDuplicate', 'reasonMadeLocal',
     'reasonSuperseded', 'reasonPrune', 'reasonExpired', 'reasonReplaced', 'deleteReasonUnknown',
   ]
