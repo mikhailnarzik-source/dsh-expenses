@@ -38,7 +38,7 @@ import {
   BUDGET_PUSH_PATH,
 } from './lib/budget.mjs'
 import { createSessionFacts, dshHome } from './lib/session-facts.mjs'
-import { markDeletedRecords, normalizeDeletedIds, pruneArchiveSessions } from './lib/deletion.mjs'
+import { createMissingDeletedRecords, markDeletedRecords, normalizeDeletedIds, pruneArchiveSessions } from './lib/deletion.mjs'
 
 /** Absolute route registered on the browser-authenticated Fetch bridge. */
 export const OVERVIEW_PATH = '/api/expenses.overview'
@@ -1492,7 +1492,7 @@ export function apply(ctx) {
       }
       const normalized = normalizeDeletedIds(payload.ids)
       if (normalized.error !== '') return jsonResponse({ ok: false, error: normalized.error }, 400)
-      if (normalized.ids.length === 0) return jsonResponse({ ok: true, marked: [], missing: [] })
+      if (normalized.ids.length === 0) return jsonResponse({ ok: true, marked: [], created: [], missing: [] })
       try {
         const outcome = await exclusiveArchiveWrite(async () => {
           const archive = await loadArchive()
@@ -1500,15 +1500,29 @@ export function apply(ctx) {
             deletedAt: payload.deletedAt,
             deletedBy: payload.deletedBy,
           })
-          const saved = result.changed > 0 ? await saveArchive(archive, { force: true }) : true
-          return { result, saved }
+          // Сессия без записи расходов всё равно должна остаться в истории:
+          // создаём нулевую запись с пометкой deleted, а не теряем её.
+          const created = createMissingDeletedRecords(archive, result.missing, {
+            deletedAt: payload.deletedAt,
+            deletedBy: payload.deletedBy,
+            titles: payload.titles,
+          })
+          const saved = result.changed > 0 || created.created.length > 0
+            ? await saveArchive(archive, { force: true })
+            : true
+          return { result, created: created.created, saved }
         })
         if (!outcome.saved) return jsonResponse({ ok: false, error: 'archive write failed' }, 500)
         const result = outcome.result
-        if (result.marked.length > 0 || result.missing.length > 0) {
-          void appendLog('session-deleted', true, `помечено ${result.marked.length}, неизвестно ${result.missing.length}`)
+        if (result.marked.length > 0 || outcome.created.length > 0) {
+          void appendLog('session-deleted', true, `помечено ${result.marked.length}, создано ${outcome.created.length}`)
         }
-        return jsonResponse({ ok: true, marked: result.marked, missing: result.missing })
+        return jsonResponse({
+          ok: true,
+          marked: result.marked,
+          created: outcome.created,
+          missing: [],
+        })
       } catch (error) {
         return jsonResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500)
       }

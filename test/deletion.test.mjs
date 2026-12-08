@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url'
 import {
   DELETED_BY_UNKNOWN,
   MAX_DELETED_IDS,
+  createMissingDeletedRecords,
   isDeletedRecord,
   markDeletedRecords,
   normalizeDeletedAt,
@@ -261,7 +262,7 @@ test('host: маршрут session-deleted помечает запись, неи
         deletedBy: 'device-abc',
       })
       assert.equal(answer.status, 200)
-      assert.deepEqual(answer.body, { ok: true, marked: ['session-dead'], missing: ['unknown-id'] })
+      assert.deepEqual(answer.body, { ok: true, marked: ['session-dead'], created: ['unknown-id'], missing: [] })
 
       const saved = JSON.parse(await readFile(file, 'utf8'))
       const dead = saved.sessions['session-dead']
@@ -271,7 +272,8 @@ test('host: маршрут session-deleted помечает запись, неи
       assert.equal(dead.costUsd, 3.75, 'сумма не изменилась')
       assert.equal(dead.title, 'Удалённая сессия', 'название не изменилось')
       assert.equal(saved.sessions['session-live'].deleted, undefined)
-      assert.equal(saved.sessions['unknown-id'], undefined, 'неизвестная запись не создаётся')
+      assert.equal(saved.sessions['unknown-id'].deleted, true, 'неизвестная запись создана как удалённая');
+      assert.equal(saved.sessions['unknown-id'].costUsd, 0, 'нулевая стоимость без выдуманных трат')
 
       // Повтор с другими датой/автором ничего не переписывает.
       const again = await callRoute(route, {
@@ -279,7 +281,7 @@ test('host: маршрут session-deleted помечает запись, неи
         deletedAt: '2027-02-02T00:00:00.000Z',
         deletedBy: 'device-other',
       })
-      assert.deepEqual(again.body, { ok: true, marked: ['session-dead'], missing: [] })
+      assert.deepEqual(again.body, { ok: true, marked: ['session-dead'], created: [], missing: [] })
       const afterRepeat = JSON.parse(await readFile(file, 'utf8'))
       assert.deepEqual(afterRepeat.sessions['session-dead'], dead, 'идемпотентность: повтор не меняет запись')
     } finally {
@@ -303,8 +305,8 @@ test('host: два одновременных события не затираю
       ])
       assert.equal(first.status, 200)
       assert.equal(second.status, 200)
-      assert.deepEqual(first.body, { ok: true, marked: ['session-a'], missing: [] })
-      assert.deepEqual(second.body, { ok: true, marked: ['session-b'], missing: [] })
+      assert.deepEqual(first.body, { ok: true, marked: ['session-a'], created: [], missing: [] })
+      assert.deepEqual(second.body, { ok: true, marked: ['session-b'], created: [], missing: [] })
       const saved = JSON.parse(await readFile(file, 'utf8'))
       assert.equal(saved.sessions['session-a'].deleted, true, 'метка первого события сохранена')
       assert.equal(saved.sessions['session-b'].deleted, true, 'метка второго события сохранена')
@@ -337,7 +339,7 @@ test('host: маршрут session-deleted — лимит 500 и понятны�
       assert.match(badJson.body.error, /JSON/)
 
       const empty = await callRoute(route, { ids: [] })
-      assert.deepEqual(empty.body, { ok: true, marked: [], missing: [] })
+      assert.deepEqual(empty.body, { ok: true, marked: [], created: [], missing: [] })
     } finally {
       close()
     }
@@ -436,6 +438,24 @@ test('sync двух устройств: deleted-флаг приезжает, new
   assert.equal(pushed.sessions['session-a'].deleted, true)
   assert.equal(pushed.sessions['session-a'].deletedBy, 'device-a')
   assert.equal(pushed.sessions['session-a'].costUsd, 1, 'сумма не изменилась')
+})
+
+test('удалённая сессия без записи расходов создаётся в истории с нулями', () => {
+  const store = { sessions: {} }
+  const result = createMissingDeletedRecords(store, ['raw-id-1234'], {
+    deletedAt: '2026-12-08T12:00:00.000Z',
+    deletedBy: 'device-home',
+    titles: { 'raw-id-1234': 'Старая сессия' },
+  })
+  assert.deepEqual(result.created, ['raw-id-1234'])
+  const record = store.sessions['raw-id-1234']
+  assert.equal(record.deleted, true)
+  assert.equal(record.title, 'Старая сессия')
+  assert.equal(record.costUsd, 0)
+  assert.equal(record.deletedAt, '2026-12-08T12:00:00.000Z')
+  assert.equal(record.deletedBy, 'device-home')
+  // Повтор не создаёт дубль.
+  assert.deepEqual(createMissingDeletedRecords(store, ['raw-id-1234']).created, [])
 })
 
 // `DAY` нужен, чтобы тест не считался пустым при будущем сокращении: граница
