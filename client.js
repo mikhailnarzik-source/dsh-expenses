@@ -167,10 +167,10 @@ window.__ModuleLoader__.load({
       pricingStale: 'цены могли устареть',
       pricingPeriodPeak: 'сейчас пик (×2)',
       pricingPeriodOffPeak: 'сейчас вне пик, в пик ×2',
-      pricingCacheHit: 'кэш-хит',
-      pricingCacheMiss: 'кэш-мисс',
+      pricingCacheHit: 'из кэша',
+      pricingCacheMiss: 'без кэша',
       pricingOutput: 'выход',
-      pricingNote: 'Стоимость считается по официальным ценам DeepSeek: кэш-хит и кэш-мисс входа плюс выход, с учётом пиковых часов (праздники КНР не учитываются). Валюта — по текущему курсу.',
+      pricingNote: 'Стоимость считается по официальным ценам DeepSeek: вход (из кэша и без кэша) плюс выход, с учётом пиковых часов. Валюта — по текущему курсу.',
       cacheTitle: 'из них из кэша',
       unavailable: 'Лог сессии недоступен',
       balance: 'Баланс',
@@ -1984,11 +1984,6 @@ window.__ModuleLoader__.load({
           : h('p', { className: 'dsh-exp-wallet-state' }, message),
         h('div', { className: 'dsh-exp-metrics dsh-exp-balance-metrics' },
           h(Metric, {
-            label: t('today'),
-            value: props.todayCost === null || props.todayCost === undefined ? '—' : formatMoney(props.todayCost, props.symbol),
-            title: t('today'),
-          }),
-          h(Metric, {
             label: t('week'),
             value: props.weekCost === null || props.weekCost === undefined ? '—' : formatMoney(props.weekCost, props.symbol),
             title: t('weekHint'),
@@ -2671,19 +2666,6 @@ window.__ModuleLoader__.load({
                   : snapshot.status === 'error'
                     ? t('statusError')
                     : t('statusLoading')),
-                deletedCount > 0
-                  ? h('span', {
-                      className: 'dsh-exp-chip is-deleted',
-                      role: 'status',
-                      title: t('deletedHint'),
-                    }, deletedCounterText(deletedCount, t))
-                  : null,
-                update.data !== null && update.data !== undefined && typeof update.data.installedVersion === 'string' && update.data.installedVersion !== ''
-                  ? h('span', { className: 'dsh-exp-version' }, `${t('version')} ${update.data.installedVersion}`)
-                  : null,
-                snapshot.updatedAt > 0
-                  ? h('span', { className: 'dsh-exp-updated' }, `${t('updatedPrefix')} ${timeFormat.format(new Date(snapshot.updatedAt))}`)
-                  : null,
                 h('button', {
                   type: 'button',
                   className: 'dsh-exp-button dsh-exp-button-secondary',
