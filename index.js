@@ -61,7 +61,7 @@ function archiveFile() {
 export const ARCHIVE_LIMIT = 5000
 
 /** A cached Session row is reused for this long before its log is read again. */
-export const CACHE_TTL_MS = 15000
+export const CACHE_TTL_MS = 120000
 
 /** Прочитать архив истории сессий. */
 async function loadArchive() {

@@ -460,6 +460,24 @@ test('client.js: фильтры сессий — период, диапазон�
   assert.deepEqual(ids(api.filterSessions(rows, { ...base, mode: 'local' }, { now })), [], 'локальных строк нет')
   assert.deepEqual(ids(api.filterSessions(rows.concat(sessionRow({ id: 'd', title: 'Local', local: true, mode: 'local' })), { ...base, mode: 'local' }, { now })), ['d'])
   assert.deepEqual(ids(api.filterSessions(rows, { ...base, onlyToday: true }, { now })), ['a'])
+  const zero = sessionRow({
+    id: 'zero',
+    title: 'session-12345678-1234-1234-1234-123456789abc',
+    input: 0,
+    cacheHit: 0,
+    output: 0,
+    requests: 0,
+    toolCalls: 0,
+    todayInput: 0,
+    todayCacheHit: 0,
+    todayOutput: 0,
+    todayRequests: 0,
+    todayToolCalls: 0,
+    costUsd: 0,
+  })
+  assert.deepEqual(ids(api.filterSessions(rows.concat(zero), base, { now })), ['a', 'b', 'c'], 'нулевая запись скрыта по умолчанию')
+  assert.deepEqual(ids(api.filterSessions(rows.concat(zero), { ...base, showEmpty: true }, { now })), ['a', 'b', 'c', 'zero'], 'нулевую можно показать')
+  assert.equal(api.safeSessionTitle(zero, 'Без названия'), 'Без названия', 'технический id не показывается как имя')
 
   assert.deepEqual(ids(api.filterSessions(rows, base, { now, query: 'alpha' })), ['a'], 'поиск по названию')
   assert.deepEqual(ids(api.filterSessions(rows, base, { now, query: 'REASONER' })), ['b'], 'поиск по модели без учёта регистра')

@@ -106,6 +106,7 @@ window.__ModuleLoader__.load({
     const DEFAULT_FILTERS = Object.freeze({
       onlyToday: false,
       onlyDeleted: false,
+      showEmpty: false,
       mode: 'all',
       period: 'all',
       dateFrom: '',
@@ -205,6 +206,8 @@ window.__ModuleLoader__.load({
       searchClear: 'Сбросить поиск',
       onlyToday: 'Только сегодня',
       onlyDeleted: 'Только удалённые',
+      showEmpty: 'Показывать нулевые',
+      emptyHidden: 'скрыто нулевых',
       period: 'Период',
       periodAll: 'Всё время',
       periodToday: 'Сегодня',
@@ -1228,6 +1231,7 @@ window.__ModuleLoader__.load({
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return next
       next.onlyToday = parsed.onlyToday === true
       next.onlyDeleted = parsed.onlyDeleted === true
+      next.showEmpty = parsed.showEmpty === true
       if (MODES.includes(parsed.mode)) next.mode = parsed.mode
       if (PERIODS.includes(parsed.period)) next.period = parsed.period
       for (const key of ['dateFrom', 'dateTo']) {
@@ -1350,6 +1354,30 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Запись без единого токена/запроса/стоимости. Это не сессия с работой, а
+     * нулевая строка истории (например, созданная при удалении для сохранения
+     * названия); по умолчанию такие строки не показываем, но историю не теряем.
+     */
+    function isEmptySession(row) {
+      if (row === null || typeof row !== 'object') return false
+      const counters = [
+        row.input, row.cacheHit, row.output, row.requests, row.toolCalls,
+        row.todayInput, row.todayCacheHit, row.todayOutput, row.todayRequests, row.todayToolCalls,
+      ]
+      if (counters.some(value => Number(value) > 0)) return false
+      const cost = row.costUsd
+      return cost === null || cost === undefined || Number(cost) === 0
+    }
+
+    /** Скрыть технический id/заглушку вместо названия. */
+    function safeSessionTitle(row, fallback) {
+      const title = String(row?.title ?? '').trim()
+      if (title === '') return fallback
+      if (/^session-[0-9a-f-]+$/i.test(title) || /^Удалённая сессия [0-9a-f]{6,}$/i.test(title) || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(title)) return fallback
+      return title
+    }
+
+    /**
      * Apply the session-history filters to rows the client already holds.
      * `options.costOf` converts one row cost into the display currency, `options.now` pins "today".
      */
@@ -1370,6 +1398,7 @@ window.__ModuleLoader__.load({
         if (active.mode === 'cloud' && row.local === true) return false
         if (active.onlyToday === true && !activeToday(row)) return false
         if (active.onlyDeleted === true && row.deleted !== true) return false
+        if (active.showEmpty !== true && isEmptySession(row)) return false
         const created = Number(row.createdAt) || 0
         if (range !== null && (created < range.from || created > range.to)) return false
         if (needle !== '' && !searchText(row).includes(needle)) return false
@@ -1471,6 +1500,7 @@ window.__ModuleLoader__.load({
       let count = 0
       if (state.onlyToday === true) count += 1
       if (state.onlyDeleted === true) count += 1
+      if (state.showEmpty === true) count += 1
       if (state.mode !== 'all') count += 1
       if (state.period !== 'all') count += 1
       if (state.period === 'custom') {
@@ -1650,7 +1680,7 @@ window.__ModuleLoader__.load({
       const dash = h('span', { className: 'dsh-exp-dash' }, '—')
       const unavailable = row.error === true
       const numbers = (value) => (unavailable ? dash : formatTokens(value))
-      const title = row.title || t('untitled')
+      const title = safeSessionTitle(row, t('untitled'))
       const models = rowModels(row)
       const modelText = models.length === 0 ? '' : `${t('model')}: ${models.join(', ')}`
       const inputTotal = (Number(row.input) || 0) + (Number(row.cacheHit) || 0)
@@ -1685,7 +1715,7 @@ window.__ModuleLoader__.load({
           className: 'dsh-exp-breakdown-row',
           style: { paddingLeft: `${Math.max(0, (Number(entry.depth) || 1) - 1) * 12}px` },
         },
-          h('span', { className: 'dsh-exp-breakdown-title', title: entry.title || entry.firstMessage || t('untitled') }, entry.title || t('untitled')),
+          h('span', { className: 'dsh-exp-breakdown-title', title: entry.title || entry.firstMessage || t('untitled') }, safeSessionTitle(entry, t('untitled'))),
           entry.local === true ? h('span', { className: 'dsh-exp-badge dsh-exp-badge-local', title: t('localHint') }, t('local')) : null,
           entryDeletion !== null ? h('span', { className: 'dsh-exp-badge dsh-exp-badge-deleted', title: entryHint }, t('deleted')) : null,
           Number(entry.copies) > 0 ? h('span', { className: 'dsh-exp-badge dsh-exp-badge-copies' }, copiesBadgeText(entry.copies)) : null,
@@ -2334,7 +2364,10 @@ window.__ModuleLoader__.load({
       }, [])
 
       React.useEffect(() => {
-        load(true)
+        // Открытие панели не должно перечитывать все логи: `fresh=1` читает
+        // каждый лог заново (DSH HOME — десятки МБ). Свежий снимок — только
+        // по явной кнопке «Обновить»; здесь берём кэш Host.
+        load(false)
         void loadBalance(true)
         void loadRates(false)
         startBackgroundBalancePoller()
@@ -2384,6 +2417,7 @@ window.__ModuleLoader__.load({
           }
         : data.totals
       const rows = data === null ? [] : data.sessions
+      const emptyCount = rows.filter(isEmptySession).length
       // Счётчик удалённых — в шапке: записи видны с бейджем, но их число важно.
       const deletedTotals = totals !== null && totals !== undefined && totals.deleted !== null && typeof totals.deleted === 'object'
         ? totals.deleted
@@ -2772,6 +2806,13 @@ window.__ModuleLoader__.load({
                         onChange: event => setFilter('onlyDeleted', event.target.checked),
                       }),
                       t('onlyDeleted')),
+                    h('label', { className: 'dsh-exp-toggle', title: 'Показывать записи без токенов и стоимости (история удалённых)' },
+                      h('input', {
+                        type: 'checkbox',
+                        checked: filters.showEmpty === true,
+                        onChange: event => setFilter('showEmpty', event.target.checked),
+                      }),
+                      t('showEmpty')),
                     h('label', { className: 'dsh-exp-toggle' },
                       h('input', {
                         type: 'checkbox',
@@ -2783,6 +2824,7 @@ window.__ModuleLoader__.load({
                       `${t('shown')} `,
                       h('b', null, formatTokens(filteredRows.length)),
                       ` ${t('of')} ${formatTokens(rows.length)}`,
+                      filters.showEmpty !== true && emptyCount > 0 ? ` · ${t('emptyHidden')}: ${formatTokens(emptyCount)}` : null,
                       shownCost === null ? null : ` · ${t('shownCost')}: ${formatMoney(shownCost, displaySymbol)}`,
                       deletedCount > 0 ? ` · ${deletedCounterText(deletedCount, t)}` : null))
                 : null,
@@ -2967,6 +3009,8 @@ window.__ModuleLoader__.load({
         clampPage,
         activeFilterCount,
         filterSessions,
+        isEmptySession,
+        safeSessionTitle,
         sortRows,
         sessionTokens,
         pluralRu,
