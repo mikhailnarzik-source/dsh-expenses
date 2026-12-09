@@ -873,6 +873,31 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * Локальная плашка, если общего канала dsh-notify нет: обновление нельзя
+     * терять молча. Показываем один раз за версию, кликом можно закрыть.
+     */
+    const localNoticeShown = new Set()
+    function showExpensesNotice(text) {
+      if (typeof document === 'undefined' || document.body === null) return
+      const key = String(text)
+      if (localNoticeShown.has(key)) return
+      localNoticeShown.add(key)
+      const node = document.createElement('div')
+      node.setAttribute('role', 'status')
+      node.textContent = key
+      node.style.cssText = [
+        'position:fixed', 'right:16px', 'bottom:72px', 'z-index:2147483000',
+        'max-width:360px', 'padding:10px 14px', 'border-radius:10px',
+        'border:1px solid var(--dsw-alias-border-l2)', 'background:var(--dsw-alias-bg-layer-1)',
+        'color:var(--dsw-alias-label-primary)', 'box-shadow:0 8px 24px rgba(0,0,0,.24)',
+        'font:600 12.5px/1.4 system-ui,sans-serif', 'cursor:pointer',
+      ].join(';')
+      node.addEventListener('click', () => node.remove(), { once: true })
+      document.body.appendChild(node)
+      setTimeout(() => node.remove(), 8000)
+    }
+
     /** Poll the host's update snapshot while this component is mounted. */
     function useUpdateState(pollMs, initial) {
       const [state, setState] = React.useState(initial ?? { status: 'loading', data: null, error: null })
@@ -880,8 +905,13 @@ window.__ModuleLoader__.load({
         try {
           const data = await readUpdateStatus()
           setState({ status: 'ready', data, error: null })
-          // Доступное обновление уходит в общий канал уведомлений, а не в свою плашку.
-          void pushUpdateNotice(data)
+          // Доступное обновление уходит в общий канал уведомлений; если канала
+          // нет — показываем свою локальную плашку, а не теряем сообщение.
+          void pushUpdateNotice(data).then((reached) => {
+            if (reached !== true && data?.available === true && typeof data.latestVersion === 'string' && data.latestVersion !== '') {
+              showExpensesNotice(`Расходы: доступно обновление ${data.latestVersion}`)
+            }
+          })
           return data
         } catch (error) {
           setState(current => ({ status: current.data === null ? 'error' : 'ready', data: current.data, error: messageOf(error) }))

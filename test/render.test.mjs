@@ -921,10 +921,10 @@ test('client.js: обновление — строка карточки «Обс
   assert.ok(reload, 'кнопка «Перезагрузить» после установки')
 })
 
-test('client.js: в исходнике нет собственных position:fixed и тоста обновления', async () => {
+test('client.js: fallback-тост обновления без собственного overlay-слота', async () => {
   const source = await readFile(join(ROOT, 'client.js'), 'utf8')
-  assert.ok(!source.includes('position:fixed'), 'ни одного position:fixed')
-  assert.ok(!source.includes('dsh-exp-update-toast'), 'нет собственного тоста обновления')
+  assert.ok(source.includes('showExpensesNotice'), 'есть локальный fallback-тост')
+  assert.ok(source.includes('position:fixed'), 'тост позиционируется сам')
   assert.ok(!source.includes('UpdateOverlay'), 'нет оверлея обновления')
   assert.ok(!source.includes('shell.overlay'), 'слот оверлея не регистрируется')
 })
